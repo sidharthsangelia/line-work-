@@ -18,6 +18,17 @@ const PROGRESSION: number[][] = [
   [45, 52, 57, 59, 64],
 ];
 
+/** One voice per line, so a busy network sounds like an ensemble. */
+const VOICES: { type: OscillatorType; octave: number; ring: number }[] = [
+  { type: 'triangle', octave: 12, ring: 1.1 },
+  { type: 'sine', octave: 12, ring: 1.4 },
+  { type: 'triangle', octave: 24, ring: 0.7 },
+  { type: 'square', octave: 0, ring: 0.5 },
+  { type: 'sine', octave: 24, ring: 1.8 },
+  { type: 'sawtooth', octave: 0, ring: 0.6 },
+  { type: 'triangle', octave: 0, ring: 1.6 },
+];
+
 const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 interface MusicState {
@@ -330,8 +341,8 @@ class Audio {
     o.stop(t + dur + 0.05);
   }
 
-  /** A delivery: a pluck from the current chord, voiced by line. */
-  deliver(slot: number) {
+  /** A delivery: a pluck from the current chord in the line's voice. Quick runs of them climb the chord. */
+  deliver(slot: number, combo = 0) {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = performance.now();
@@ -339,9 +350,16 @@ class Audio {
     this.lastPluck = now;
     const chord = PROGRESSION[this.chordIdx];
     const tones = chord.slice(1);
-    const n = tones[(slot + (Math.random() * 3 | 0)) % tones.length] + 12 + (slot % 3 === 2 ? 12 : 0);
-    const type: OscillatorType = slot % 2 ? 'sine' : 'triangle';
-    this.pluck(midi(n), this.quantize(), 0.05, type, 1.1, this.sfx);
+    const voice = VOICES[slot % VOICES.length];
+    const step = combo > 2 ? combo : slot + (Math.random() * 3 | 0);
+    const n = tones[step % tones.length] + voice.octave + (combo > 6 ? 12 : 0);
+    const soft = voice.type === 'square' || voice.type === 'sawtooth' ? 0.4 : 1;
+    this.pluck(midi(n), this.quantize(), 0.05 * soft, voice.type, voice.ring, this.sfx);
+  }
+
+  /** A VIP delivered on time. */
+  vip() {
+    [74, 78, 81, 86].forEach((n, i) => this.tone(midi(n), 0.9, 0.04, 'sine', i * 0.06));
   }
 
   station() {

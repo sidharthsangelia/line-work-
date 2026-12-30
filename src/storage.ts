@@ -1,3 +1,7 @@
+import type { DailyState } from './daily';
+import type { Skin } from './game/render';
+import type { ThemeId } from './game/themes';
+
 const KEY = 'lw.best.v1';
 
 type Best = Record<string, number>;
@@ -112,3 +116,60 @@ export function getLastRun(): RunRecord | null {
     return null;
   }
 }
+
+// ---- Daily Line --------------------------------------------------------------
+
+const DAILY = 'lw.daily.v1';
+
+export function readJSON<T>(key: string, fallback: T): T {
+  try {
+    return (JSON.parse(localStorage.getItem(key) || 'null') as T | null) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeJSON(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore */
+  }
+}
+
+export const getDaily = () => readJSON<DailyState>(DAILY, { day: 0, score: 0, streak: 0 });
+export const saveDaily = (s: DailyState) => writeJSON(DAILY, s);
+
+// ---- Weekly Twist, puzzles, best-run pace and settings -------------------------
+
+export const getWeekly = (week: number) => {
+  const w = readJSON('lw.weekly.v1', { week: 0, score: 0 });
+  return w.week === week ? w.score : 0;
+};
+export function saveWeekly(week: number, score: number) {
+  if (score > getWeekly(week)) writeJSON('lw.weekly.v1', { week, score });
+}
+
+/** Best time in seconds for each solved puzzle. */
+export const getSolved = () => readJSON<Record<string, number>>('lw.puzzles.v1', {});
+export function saveSolved(id: string, seconds: number) {
+  const all = getSolved();
+  writeJSON('lw.puzzles.v1', { ...all, [id]: Math.min(seconds, all[id] ?? Infinity) });
+}
+
+const PACE = 'lw.pace.v1';
+export const getPace = (city: string, mode: string) => readJSON<Record<string, number[]>>(PACE, {})[`${city}:${mode}`];
+export const savePace = (city: string, mode: string, pace: number[]) => writeJSON(PACE, { ...readJSON(PACE, {}), [`${city}:${mode}`]: pace });
+
+export interface Settings {
+  theme: ThemeId;
+  skin: Skin;
+  effects: boolean;
+}
+export const getSettings = (): Settings => ({
+  theme: 'night',
+  skin: 'classic',
+  effects: !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  ...readJSON<Partial<Settings>>('lw.settings.v1', {}),
+});
+export const saveSettings = (s: Settings) => writeJSON('lw.settings.v1', s);
