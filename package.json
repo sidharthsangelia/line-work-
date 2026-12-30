@@ -1,14 +1,16 @@
 {
   "name": "linework",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "sim": "tsx scripts/headless.ts",
-    "dda": "tsx scripts/dda.ts"
+    "sim": "tsx scripts/check.ts && tsx scripts/headless.ts",
+    "dda": "tsx scripts/dda.ts",
+    "puzzles": "tsx scripts/puzzles.ts"
   },
   "devDependencies": {
     "tsx": "^4.19.2",
