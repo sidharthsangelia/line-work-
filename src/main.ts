@@ -1,4 +1,5 @@
 import './style.css';
+import { inject } from '@vercel/analytics';
 import { audio } from './audio';
 import { CITIES, type CityDef } from './game/cities';
 import { Input, type Resource } from './game/input';
@@ -8,6 +9,8 @@ import { DAY_SECONDS, Game, type Mode, type Shape, type Upgrade } from './game/s
 import { bindTimeline, timelineHTML } from './ui/charts';
 import { type RunRecord, getBest, getFlag, getLastRun, getLifetime, recordRun, saveBest, setFlag } from './storage';
 import { ICONS } from './ui/icons';
+
+inject({ mode: import.meta.env.DEV ? 'development' : 'production' });
 
 const STEP = 1 / 60;
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
