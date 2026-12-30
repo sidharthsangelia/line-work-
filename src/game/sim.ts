@@ -149,7 +149,8 @@ export class Game {
   private routeCache = new Map<string, Route>();
   private distByShape = new Map<Shape, Float64Array>();
 
-  constructor(city: CityDef, mode: Mode, seed = (Math.random() * 1e9) | 0) {
+  /** `portrait` grows the city tall instead of wide, to suit an upright phone. */
+  constructor(city: CityDef, mode: Mode, seed = (Math.random() * 1e9) | 0, private portrait = false) {
     this.city = city;
     this.mode = mode;
     this.water = new Water(city);
@@ -956,8 +957,10 @@ export class Game {
 
   private updateBounds() {
     const f = this.stations.length;
-    const hx = Math.min(1000, 250 + 15 * f);
-    const hy = Math.min(650, hx * 0.62);
+    const long = Math.min(1000, 250 + 15 * f);
+    const hy = Math.min(650, this.portrait ? long : long * 0.62);
+    // Portrait covers the same area, so station density (and difficulty) match.
+    const hx = this.portrait ? Math.min(1000, (long * long * 0.62) / hy) : long;
     const k = clamp(f / 40, 0, 1);
     let cx = lerp(this.city.start[0], 0, k);
     let cy = lerp(this.city.start[1], 0, k);
@@ -989,7 +992,8 @@ export class Game {
       if (initial) {
         const a = this.rand() * Math.PI * 2;
         const r = 60 + this.rand() * 130;
-        p = { x: this.city.start[0] + Math.cos(a) * r * 1.3, y: this.city.start[1] + Math.sin(a) * r * 0.8 };
+        const [kx, ky] = this.portrait ? [0.8, 1.3] : [1.3, 0.8];
+        p = { x: this.city.start[0] + Math.cos(a) * r * kx, y: this.city.start[1] + Math.sin(a) * r * ky };
       } else {
         p = {
           x: lerp(b.minX + inset, b.maxX - inset, this.rand()),

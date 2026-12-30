@@ -49,8 +49,8 @@ function nearest(list: Station[], s: Station) {
 
 let failed = false;
 for (const city of CITIES) {
-  for (const mode of ['normal', 'endless'] as const) {
-    const g = new Game(city, mode, 1234);
+  for (const [mode, portrait] of [['normal', false], ['endless', false], ['normal', true], ['endless', true]] as const) {
+    const g = new Game(city, mode, 1234, portrait);
     const dt = 1 / 60;
     let steps = 0;
     const t0 = performance.now();
@@ -79,7 +79,7 @@ for (const city of CITIES) {
     const ms = performance.now() - t0;
     const pax = g.stations.reduce((a, s) => a + s.queue.length, 0);
     console.log(
-      `${city.id.padEnd(13)} ${mode.padEnd(7)} t=${(g.t / 60).toFixed(1)}m wk=${g.week} score=${g.score} stations=${g.stations.length} lines=${g.lines.length} trains=${g.lines.reduce((a, l) => a + l.trains.length, 0)} waiting=${pax} tunnels=${g.tunnelsUsed}/${g.inv.tunnels} over=${g.over}${g.overStation ? ` (onLine=${g.lines.some((l) => l.stations.includes(g.overStation!))} q=${g.overStation.queue.length})` : ''} ${ms.toFixed(0)}ms`,
+      `${city.id.padEnd(13)} ${mode.padEnd(7)} ${portrait ? 'tall' : 'wide'} t=${(g.t / 60).toFixed(1)}m wk=${g.week} score=${g.score} stations=${g.stations.length} lines=${g.lines.length} trains=${g.lines.reduce((a, l) => a + l.trains.length, 0)} waiting=${pax} tunnels=${g.tunnelsUsed}/${g.inv.tunnels} over=${g.over}${g.overStation ? ` (onLine=${g.lines.some((l) => l.stations.includes(g.overStation!))} q=${g.overStation.queue.length})` : ''} ${ms.toFixed(0)}ms`,
     );
     if (g.score === 0) failed = true;
   }
