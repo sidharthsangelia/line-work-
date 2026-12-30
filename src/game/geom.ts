@@ -93,13 +93,11 @@ export function offsetPolyline(pts: V[], o: number): V[] {
 }
 
 /** Seeded PRNG (mulberry32). */
-export function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+/** Mulberry32 as plain numbers, so generator state can be saved: add RNG_STEP to the state, then mix it into [0, 1). */
+export const RNG_STEP = 0x6d2b79f5;
+export function rngMix(a: number) {
+  let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }

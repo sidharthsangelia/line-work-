@@ -1,3 +1,6 @@
+import type { PuzzleDef } from './puzzles';
+import type { RuleId } from './twists';
+
 // City definitions. Geography is a loose, stylised sketch of each real city's
 // waterways in a shared world frame: x ∈ [-1000, 1000], y ∈ [-650, 650].
 
@@ -25,6 +28,14 @@ export interface CityDef {
   palette: string[];
   rivers: River[];
   seas: P[][];
+  /** What makes this city play differently. */
+  rule?: RuleId;
+  /** Shown wherever the map is, when its data asks for credit. */
+  credit?: string;
+  /** For player-made maps: the map packed for a link. */
+  code?: string;
+  /** A fixed map with a goal, instead of a growing city. */
+  puzzle?: PuzzleDef;
 }
 
 const NEON = ['#2ee6ff', '#ff4fa3', '#b6ff3b', '#ffb72e', '#9d7bff', '#ff6b4a', '#3dffb4', '#f2f5ff'];
@@ -32,6 +43,7 @@ const NEON = ['#2ee6ff', '#ff4fa3', '#b6ff3b', '#ffb72e', '#9d7bff', '#ff6b4a', 
 export const CITIES: CityDef[] = [
   {
     id: 'london',
+    rule: 'nights',
     name: 'London',
     country: 'United Kingdom',
     tagline: 'A winding river cuts the city in two.',
@@ -59,6 +71,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'paris',
+    rule: 'cafes',
     name: 'Paris',
     country: 'France',
     tagline: 'One long arc of river, loops to the west.',
@@ -86,6 +99,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'newyork',
+    rule: 'express',
     name: 'New York',
     country: 'United States',
     tagline: 'Islands, rivers and a harbour. Tunnels are precious.',
@@ -110,6 +124,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'tokyo',
+    rule: 'crush',
     name: 'Tokyo',
     country: 'Japan',
     tagline: 'A great bay to the south-east and busy rivers.',
@@ -134,6 +149,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'mumbai',
+    rule: 'monsoon',
     name: 'Mumbai',
     country: 'India',
     tagline: 'A narrow peninsula between sea and harbour. Crowds build fast.',
@@ -158,6 +174,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'cairo',
+    rule: 'heat',
     name: 'Cairo',
     country: 'Egypt',
     tagline: 'A wide river runs north through the middle, around its islands.',
@@ -179,6 +196,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'istanbul',
+    rule: 'ferries',
     name: 'Istanbul',
     country: 'Türkiye',
     tagline: 'Two continents, a strait and a sea to the south.',
@@ -202,6 +220,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'hongkong',
+    rule: 'vertical',
     name: 'Hong Kong',
     country: 'China',
     tagline: 'A wide harbour splits the city between island and peninsula.',
@@ -222,6 +241,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'sanfrancisco',
+    rule: 'hills',
     name: 'San Francisco',
     country: 'United States',
     tagline: 'Ocean to the west, bay to the north and east. The city has to reach across.',
@@ -244,6 +264,7 @@ export const CITIES: CityDef[] = [
   },
   {
     id: 'berlin',
+    rule: 'wall',
     name: 'Berlin',
     country: 'Germany',
     tagline: 'A small river and lakes to the west. A gentle start.',
@@ -264,5 +285,3 @@ export const CITIES: CityDef[] = [
     seas: [[[-900, 420], [-700, 380], [-640, 520], [-760, 640], [-920, 600]]],
   },
 ];
-
-export const cityById = (id: string) => CITIES.find((c) => c.id === id) ?? CITIES[0];

@@ -1,12 +1,13 @@
 import { type V, clamp } from './geom';
 import type { Camera, Renderer } from './render';
-import type { Game, Line, Station, Train } from './sim';
+import { type Game, type Line, type Shape, type Station, type Train, COMMON, RARE } from './sim';
 import { WORLD } from './world';
 
 const HOLD_MS = 600;
 const MAX_ZOOM = 2.5;
 
-export type Resource = 'loco' | 'express' | 'car' | 'interchange';
+export type Resource = 'loco' | 'express' | 'car' | 'interchange' | 'bus' | 'relief';
+const ON_STATION: Resource[] = ['interchange', 'bus', 'relief'];
 
 export type Drag =
   | { kind: 'newline'; from: Station; slot: number; cursor: V; last: Station | null }
@@ -23,6 +24,8 @@ export interface InputHooks {
   warn(msg: string): void;
   changed(): void;
   click(): void;
+  /** Read out what the keyboard cursor is on. */
+  say(msg: string): void;
 }
 
 export class Input {
@@ -49,6 +52,7 @@ export class Input {
     window.addEventListener('pointercancel', (e) => {
       if (!this.release(e) && e.pointerId === this.dragId) this.cancel();
     });
+    canvas.addEventListener('dblclick', (e) => this.sketch(e));
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       // A long press also fires this on Android; touch has its own hold handling.
@@ -125,10 +129,11 @@ export class Input {
     }
     const p = this.world(e);
     this.prev = p;
+    this.holdFrom = this.screen(e);
+    this.r.focus = this.r.picked = null;
 
     const s = g.stationAt(p, Math.max(24, this.px(22)));
     if (touch && s && !g.locked) {
-      this.holdFrom = this.screen(e);
       this.holdTimer = window.setTimeout(() => this.hold(s), HOLD_MS);
     }
     // A fingertip covers a station and whatever is next to it, so the station wins.
@@ -265,7 +270,7 @@ export class Input {
   }
 
   private resourceTarget(g: Game, res: Resource, p: V): V | null {
-    if (res === 'interchange') return g.stationAt(p, Math.max(26, this.px(24)))?.pos ?? null;
+    if (ON_STATION.includes(res)) return g.stationAt(p, Math.max(26, this.px(24)))?.pos ?? null;
     if (res === 'car') {
       const t = g.trainAt(p, Math.max(22, this.px(22)));
       if (t) return t.pos;
@@ -280,7 +285,11 @@ export class Input {
     const d = this.drag;
     if (!g || !d || e.pointerId !== this.dragId) return;
     const p = d.cursor;
-    if (d.kind === 'train') {
+    const at = this.screen(e);
+    if (d.kind === 'train' && Math.hypot(at.x - this.holdFrom.x, at.y - this.holdFrom.y) < 6) {
+      d.train.held = !d.train.held;
+      this.hooks.say(d.train.held ? 'Train will wait at its next stop.' : 'Train released.');
+    } else if (d.kind === 'train') {
       const seg = g.segmentAt(p, Math.max(22, this.px(22)));
       if (seg) {
         if (seg.line !== d.train.line) g.moveTrain(d.train, seg.line, p);
@@ -301,6 +310,13 @@ export class Input {
         if (!g.setInterchange(s)) this.hooks.warn(s.interchange ? 'That station is already an interchange.' : 'No interchanges available.');
         else this.hooks.changed();
       }
+      return;
+    }
+    if (res === 'bus' || res === 'relief') {
+      const s = g.stationAt(p, Math.max(26, this.px(24)));
+      if (!s) return;
+      if (res === 'bus' ? g.addBus(s) : g.relieve(s)) this.hooks.changed();
+      else this.hooks.warn(res === 'bus' ? 'That station is already linked to every neighbour.' : 'Nobody is waiting there.');
       return;
     }
     if (res === 'car') {
@@ -333,6 +349,105 @@ export class Input {
     }
     const s = g.stationAt(p, Math.max(24, this.px(22)));
     if (s && g.removeStation(s)) this.hooks.changed();
+  }
+
+  /** Sandbox: double-click land for a new station, or a station to change its shape. */
+  private sketch(e: MouseEvent) {
+    const g = this.hooks.game();
+    if (!g || g.mode !== 'sandbox' || !this.hooks.canInteract()) return;
+    const p = this.world(e);
+    const all: Shape[] = [...COMMON, ...RARE];
+    const s = g.stationAt(p, Math.max(24, this.px(22)));
+    if (s) {
+      s.shape = all[(all.indexOf(s.shape) + 1) % all.length];
+      g.recompute();
+    } else if (g.water.inWater(p, 20)) this.hooks.warn('Stations need dry land.');
+    else if (!g.segmentAt(p, 18)) {
+      g.placeStation(p, all[g.stations.length % 3]);
+    }
+  }
+
+  // ---- Keyboard play ---------------------------------------------------------
+
+  /** Returns true if the key was used. */
+  key(e: KeyboardEvent): boolean {
+    const g = this.hooks.game();
+    if (!g || !this.hooks.canInteract() || !g.stations.length) return false;
+    const DIRS: Record<string, V> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
+    const dir = DIRS[e.key];
+    const here = this.r.focus && g.stations.includes(this.r.focus) ? this.r.focus : null;
+    if (dir) {
+      const next = here ? this.neighbour(g, here, dir) : g.stations[0];
+      this.r.focus = next ?? here;
+      if (this.r.focus) this.describe(g, this.r.focus);
+      return true;
+    }
+    if (!here) return false;
+    const mine = g.lines.filter((l) => l.stations.includes(here));
+    if (e.key === 'Enter') {
+      const from = this.r.picked;
+      if (!from) {
+        this.r.picked = here;
+        this.hooks.say('Line start chosen. Move to another station and press Enter.');
+      } else if (from === here) this.r.picked = null;
+      else if (this.join(g, from, here, e.shiftKey)) {
+        this.r.picked = here;
+        this.hooks.changed();
+        this.describe(g, here);
+      }
+      return true;
+    }
+    if (e.key === 'Escape' && this.r.picked) {
+      this.r.picked = null;
+      return true;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (g.locked) this.hooks.warn('Extreme mode: lines can’t be changed once built.');
+      else if (g.removeStation(here)) this.hooks.say('Station taken off its lines.');
+    } else if (e.key === 't') {
+      const l = mine.sort((a, b) => a.trains.length - b.trains.length)[0];
+      if (l && !g.addTrain(l, g.inv.locos <= 0, here.pos)) this.hooks.warn('No trains available.');
+    } else if (e.key === 'c') {
+      if (mine[0] && !g.addCarriageToLine(mine[0])) this.hooks.warn('No carriages available.');
+    } else if (e.key === 'i') g.setInterchange(here);
+    else if (e.key === 'b') g.addBus(here);
+    else if (e.key === 'r') g.relieve(here);
+    else return false;
+    this.hooks.changed();
+    return true;
+  }
+
+  private neighbour(g: Game, from: Station, dir: V): Station | null {
+    let best: Station | null = null;
+    let bd = Infinity;
+    for (const s of g.stations) {
+      const dx = s.pos.x - from.pos.x;
+      const dy = s.pos.y - from.pos.y;
+      const along = dx * dir.x + dy * dir.y;
+      if (along <= 1) continue;
+      const cost = along + 2.2 * Math.abs(dx * dir.y - dy * dir.x);
+      if (cost < bd) [best, bd] = [s, cost];
+    }
+    return best;
+  }
+
+  /** Extend a line that ends at `a`, close it into a loop, or start a new one. */
+  private join(g: Game, a: Station, b: Station, fresh: boolean): boolean {
+    const ends = fresh ? [] : g.lines.filter((l) => !l.loop && (l.stations[0] === a || l.stations[l.stations.length - 1] === a));
+    for (const l of ends) {
+      const end = l.stations[0] === a ? 'head' : 'tail';
+      const other = end === 'head' ? l.stations[l.stations.length - 1] : l.stations[0];
+      if (b === other && l.stations.length > 2) return g.closeLoop(l);
+      if (!l.stations.includes(b)) return g.extendLine(l, end, b);
+    }
+    if (g.canStartLine) return !!g.createLine(a, b);
+    this.hooks.warn('All lines are in use. Start from the end of a line.');
+    return false;
+  }
+
+  private describe(g: Game, s: Station) {
+    const lines = g.lines.filter((l) => l.stations.includes(s)).map((l) => l.slot + 1);
+    this.hooks.say(`${s.shape} station, ${s.queue.length} waiting, ${lines.length ? `on line ${lines.join(' and ')}` : 'not connected'}${s.crowd > 0 ? ', overcrowded' : ''}.`);
   }
 
   cancel() {

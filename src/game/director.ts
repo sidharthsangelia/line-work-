@@ -57,7 +57,7 @@ export class Director {
   /** Multiplier applied to the base curve, within [MAX_DOWN, MAX_UP]. */
   dda = 1;
   history: WeekStat[] = [];
-  samples: { t: number; p: number }[] = [];
+  samples: { t: number; p: number; score: number }[] = [];
   nearMissTimes: number[] = [];
 
   private acc = 0;
@@ -71,7 +71,10 @@ export class Director {
   /** Fast-reacting pressure (~4s) used as a leading indicator for easing off. */
   private fast = 0;
 
-  constructor(private extreme: boolean) {}
+  constructor(
+    private extreme: boolean,
+    private fair = false,
+  ) {}
 
   get paxMul() {
     return this.dda;
@@ -151,13 +154,13 @@ export class Director {
     this.week.pN++;
     this.week.peak = Math.max(this.week.peak, this.pressure);
     if (g.t - this.lastSampleT >= 3) {
-      this.samples.push({ t: g.t, p: this.pressure });
+      this.samples.push({ t: g.t, p: this.pressure, score: g.score });
       this.lastSampleT = g.t;
     }
   }
 
   private adapt(g: Game, dt: number) {
-    if (g.t < GRACE) return;
+    if (this.fair || g.t < GRACE) return;
     // Early weeks are naturally calm, so the pressure we aim for rises with progress.
     const target = Math.min(0.42, 0.2 + 0.055 * (g.t / (13 * 7)));
     const felt = Math.max(this.pressure, this.fast);
