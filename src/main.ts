@@ -72,6 +72,11 @@ app.innerHTML = `
         <button class="go" id="btn-play"><span>Begin service</span><span class="go-arrow">→</span></button>
         <button class="textlink" id="btn-records">Records</button>
       </footer>
+      <nav class="legal-links" aria-label="Legal">
+        <a class="textlink" href="/privacy.html">Privacy</a>
+        <a class="textlink" href="/terms.html">Terms</a>
+        <a class="textlink" href="/copyright.html">Copyright</a>
+      </nav>
     </div>
     <div class="menu-preview">
       <div class="preview-meta" id="preview-meta"></div>
@@ -645,7 +650,7 @@ window.addEventListener('keydown', (e) => {
   if (state === 'menu') {
     if (modalOpen) {
       if (e.key === 'Escape') closeModal();
-    } else if (e.key === 'Enter') startGame();
+    } else if (e.key === 'Enter' && !(e.target instanceof HTMLAnchorElement)) startGame();
     return;
   }
   if (e.key === 'Escape') {

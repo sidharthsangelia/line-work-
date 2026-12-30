@@ -589,6 +589,17 @@ button {
   border-bottom-color: var(--text);
 }
 
+.legal-links {
+  display: flex;
+  gap: 18px;
+  margin-top: 18px;
+}
+
+.legal-links .textlink {
+  font-size: 12px;
+  text-decoration: none;
+}
+
 .menu-preview {
   position: relative;
   pointer-events: none;
