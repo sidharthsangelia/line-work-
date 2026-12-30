@@ -57,7 +57,7 @@ class Audio {
   /** Must be called from a user gesture. */
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state !== 'running') void this.ctx.resume();
       return;
     }
     try {
@@ -122,6 +122,11 @@ class Audio {
     } catch {
       this.ctx = null;
     }
+  }
+
+  /** Stop the audio hardware while the page is in the background. */
+  sleep() {
+    void this.ctx?.suspend();
   }
 
   toggleMute() {

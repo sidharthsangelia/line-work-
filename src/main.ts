@@ -116,6 +116,7 @@ try {
 const input = new Input(canvas, renderer, {
   game: () => (state === 'play' ? game : null),
   canInteract: () => state === 'play' && !!game && !game.over && !game.pendingUpgrade && !modalOpen,
+  fit: () => renderer.fit(cameraBounds(game!)),
   warn: (m) => toast(m, true),
   changed: () => syncDock(true),
   click: () => audio.click(),
@@ -206,8 +207,7 @@ function setPreview() {
   }
   g.drainEvents();
   preview = g;
-  renderer.insetLeft = Math.min(440, window.innerWidth * 0.4);
-  renderer.padTop = renderer.padBottom = 40;
+  layout();
   renderer.cam = { ...renderer.fit(cameraBounds(g), 1.25) };
 }
 
@@ -216,6 +216,26 @@ $('btn-records').addEventListener('click', () => {
   audio.unlock();
   showRecords();
 });
+
+/** Tell the camera which part of the screen the panels leave free. */
+function layout() {
+  if (state === 'play') {
+    renderer.insetLeft = 0;
+    renderer.padTop = hud.querySelector('.hud-top')!.getBoundingClientRect().bottom + 14;
+    const dockTop = hud.querySelector('.hud-bottom')!.getBoundingClientRect().top;
+    renderer.padBottom = renderer.H - dockTop + 16;
+    hud.style.setProperty('--dock-top', `${renderer.padBottom}px`);
+    // On phones the tips sit above the dock, over the map; keep stations clear of them.
+    const tips = $('tips').getBoundingClientRect();
+    if (tips.height && tips.bottom <= dockTop) renderer.padBottom = renderer.H - tips.top + 8;
+  } else {
+    const panel = $('menu-panel').getBoundingClientRect();
+    const stacked = panel.top > 0;
+    renderer.insetLeft = stacked ? 0 : panel.right;
+    renderer.padTop = stacked ? 10 : 40;
+    renderer.padBottom = stacked ? renderer.H - panel.top + 10 : 40;
+  }
+}
 
 function showMenu() {
   state = 'menu';
@@ -231,23 +251,22 @@ function showMenu() {
 
 function startGame(city = selectedCity, mode = selectedMode) {
   audio.unlock();
-  game = new Game(city, mode);
+  game = new Game(city, mode, undefined, renderer.H > renderer.W);
+  input.view = null;
   state = 'play';
   speed = 1;
   overShownAt = 0;
   closeModal();
   menu.classList.add('hidden');
   hud.classList.remove('hidden');
-  renderer.insetLeft = 0;
-  renderer.padTop = 76;
-  renderer.padBottom = 96;
   $('hud-city').textContent = city.name;
   $('hud-mode').textContent = MODES.find((m) => m.id === mode)!.name;
-  renderer.cam = { ...renderer.fit(cameraBounds(game)) };
   lastHud = {};
   syncDock(true);
-  syncSpeed();
   showTips();
+  layout();
+  renderer.cam = { ...renderer.fit(cameraBounds(game)) };
+  syncSpeed();
 }
 
 function cameraBounds(g: Game) {
@@ -445,10 +464,11 @@ function showPause() {
       <div><b>Extend</b><span>Drag the ⊤ handle at a line’s end. Drag back over a station to shorten the line.</span></div>
       <div><b>Make a loop</b><span>Extend a line back onto its first station.</span></div>
       <div><b>Insert a stop</b><span>Drag the middle of a line onto a station.</span></div>
-      <div><b>Remove a stop</b><span>Right-click a station.</span></div>
+      <div><b>Remove a stop</b><span>Right-click a station, or hold it on a touch screen.</span></div>
       <div><b>Trains</b><span>Drag a train, carriage or interchange from the dock onto the map. Drag a train off its line to take it back.</span></div>
       <div><b>Delete a line</b><span>Click its colour in the dock twice.</span></div>
-      <div><b>Keys</b><span>Space pause · 1 play · 2 fast · M mute · Esc menu</span></div>
+      <div class="touch-only"><b>Zoom</b><span>Pinch to zoom in, then drag empty space to look around. Pinch all the way out to see everything.</span></div>
+      <div class="keys"><b>Keys</b><span>Space pause · 1 play · 2 fast · M mute · Esc menu</span></div>
     </div>
     <div class="actions">
       <button class="ghost" id="p-menu">Quit to menu</button>
@@ -505,10 +525,12 @@ function syncHud(g: Game) {
   setText('hud-score', g.score.toLocaleString());
   setText('hud-day', DAYS[g.day]);
   setText('hud-week', `WEEK ${g.week + 1}`);
-  const arc = $('clock-arc') as unknown as SVGCircleElement;
   const circ = 2 * Math.PI * 16;
-  const weekProg = ((g.t % (DAY_SECONDS * 7)) / (DAY_SECONDS * 7)) * circ;
-  arc.style.strokeDasharray = `${weekProg} ${circ}`;
+  const weekProg = (((g.t % (DAY_SECONDS * 7)) / (DAY_SECONDS * 7)) * circ).toFixed(1);
+  if (lastHud.arc !== weekProg) {
+    lastHud.arc = weekProg;
+    $('clock-arc').style.strokeDasharray = `${weekProg} ${circ}`;
+  }
   syncDock(false);
 }
 
@@ -641,6 +663,7 @@ function showTips() {
         setFlag('tips-done');
         el.classList.add('hidden');
       } else render();
+      layout();
     });
   };
   el.classList.remove('hidden');
@@ -678,8 +701,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('resize', () => {
+  renderer.resize();
+  layout();
+});
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audio.sleep();
+  else audio.unlock();
   if (document.hidden && state === 'play' && speed !== 0) {
     speed = 0;
     syncSpeed();
@@ -715,7 +743,7 @@ function frame(now: number) {
         showGameOver(g);
       }
     } else {
-      renderer.follow(renderer.fit(cameraBounds(g)), dt);
+      renderer.follow(input.view ?? renderer.fit(cameraBounds(g)), dt);
     }
     syncHud(g);
     if (!g.over) audio.setMusic({ active: true, lines: g.lines.length, pressure: g.director.pressure });
@@ -731,8 +759,8 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-// Audio can only start after a user gesture; start the menu music on the first one.
-window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+// Audio can only start after a user gesture. Phones may also stop it (calls, lock screen), so every tap resumes it.
+window.addEventListener('pointerup', () => audio.unlock());
 window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
 showMenu();

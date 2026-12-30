@@ -1,6 +1,10 @@
-import type { V } from './geom';
-import type { Renderer } from './render';
+import { type V, clamp } from './geom';
+import type { Camera, Renderer } from './render';
 import type { Game, Line, Station, Train } from './sim';
+import { WORLD } from './world';
+
+const HOLD_MS = 600;
+const MAX_ZOOM = 2.5;
 
 export type Resource = 'loco' | 'express' | 'car' | 'interchange';
 
@@ -14,6 +18,8 @@ export type Drag =
 export interface InputHooks {
   game(): Game | null;
   canInteract(): boolean;
+  /** Camera that shows the whole network. */
+  fit(): Camera;
   warn(msg: string): void;
   changed(): void;
   click(): void;
@@ -22,7 +28,15 @@ export interface InputHooks {
 export class Input {
   drag: Drag | null = null;
   hover: V | null = null;
+  /** Camera chosen by pinching; null means follow the network automatically. */
+  view: Camera | null = null;
   private prev: V | null = null;
+  private dragId = -1;
+  /** Pointers held down on the canvas, in screen coordinates. */
+  private touches = new Map<number, V>();
+  private panning = false;
+  private holdTimer = 0;
+  private holdFrom: V = { x: 0, y: 0 };
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -32,10 +46,13 @@ export class Input {
     canvas.addEventListener('pointerdown', (e) => this.down(e));
     window.addEventListener('pointermove', (e) => this.move(e));
     window.addEventListener('pointerup', (e) => this.up(e));
-    window.addEventListener('pointercancel', () => this.cancel());
+    window.addEventListener('pointercancel', (e) => {
+      if (!this.release(e) && e.pointerId === this.dragId) this.cancel();
+    });
     canvas.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      this.rightClick(e);
+      // A long press also fires this on Android; touch has its own hold handling.
+      if ((e as PointerEvent).pointerType !== 'touch') this.rightClick(e);
     });
   }
 
@@ -44,29 +61,89 @@ export class Input {
     return n / this.r.cam.s;
   }
 
-  private world(e: PointerEvent | MouseEvent): V {
+  private screen(e: PointerEvent | MouseEvent): V {
     const rect = this.canvas.getBoundingClientRect();
-    return this.r.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  private world(e: PointerEvent | MouseEvent): V {
+    const p = this.screen(e);
+    return this.r.toWorld(p.x, p.y);
+  }
+
+  /** Move the camera so the world points under the fingers stay under them. */
+  private pan(e: PointerEvent) {
+    const measure = () => {
+      const [a, b = a] = [...this.touches.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+    };
+    const from = measure();
+    this.touches.set(e.pointerId, this.screen(e));
+    const to = measure();
+    const s = clamp((this.r.cam.s * to.d) / from.d, this.hooks.fit().s, MAX_ZOOM);
+    const w = this.r.toWorld(from.x, from.y);
+    this.view = {
+      x: clamp(w.x - (to.x - this.r.W / 2) / s, WORLD.minX, WORLD.maxX),
+      y: clamp(w.y - (to.y - this.r.H / 2) / s, WORLD.minY, WORLD.maxY),
+      s,
+    };
+    this.r.cam = { ...this.view };
+  }
+
+  /** Forget a lifted pointer. True if it was part of a pan or pinch. */
+  private release(e: PointerEvent): boolean {
+    const wasPanning = this.panning && this.touches.has(e.pointerId);
+    this.touches.delete(e.pointerId);
+    if (wasPanning && !this.touches.size) {
+      this.panning = false;
+      // Pinched all the way out: hand the camera back to auto-follow.
+      if (this.view && this.view.s <= this.hooks.fit().s * 1.05) this.view = null;
+    }
+    return wasPanning;
+  }
+
+  /** Touch equivalent of right-click: hold a station to take it off its lines. */
+  private hold(s: Station) {
+    const g = this.hooks.game();
+    if (!g || !this.drag || !this.hooks.canInteract()) return;
+    if (g.removeStation(s)) {
+      this.hooks.changed();
+      this.finish();
+    }
   }
 
   private down(e: PointerEvent) {
     const g = this.hooks.game();
     if (!g || e.button !== 0 || !this.hooks.canInteract()) return;
+    const touch = e.pointerType === 'touch';
+    if (this.drag?.kind === 'resource') return;
+    this.touches.set(e.pointerId, this.screen(e));
+    if (this.touches.size > 1) {
+      this.finish();
+      this.panning = true;
+      return;
+    }
     const p = this.world(e);
     this.prev = p;
 
-    const train = g.trainAt(p, Math.max(16, this.px(14)));
+    const s = g.stationAt(p, Math.max(24, this.px(22)));
+    if (touch && s && !g.locked) {
+      this.holdFrom = this.screen(e);
+      this.holdTimer = window.setTimeout(() => this.hold(s), HOLD_MS);
+    }
+    // A fingertip covers a station and whatever is next to it, so the station wins.
+    const train = touch && s ? null : g.trainAt(p, Math.max(16, this.px(14)));
     if (train) {
       this.drag = { kind: 'train', train, cursor: p };
       return this.begin(e);
     }
     const h = g.handleAt(p, Math.max(20, this.px(20)));
-    if (h) {
+    const near = (q: V) => Math.hypot(p.x - q.x, p.y - q.y);
+    if (h && !(touch && s && g.canStartLine && near(s.pos) < near(h.line[h.end]!.pos))) {
       const st = h.line.stations;
       this.drag = { kind: 'extend', line: h.line, end: h.end, cursor: p, last: h.end === 'tail' ? st[st.length - 1] : st[0] };
       return this.begin(e);
     }
-    const s = g.stationAt(p, Math.max(24, this.px(22)));
     if (s) {
       // Grabbing a terminal station of a line extends it, like the handle.
       const term = g.lines.find((l) => !l.loop && (l.stations[0] === s || l.stations[l.stations.length - 1] === s));
@@ -87,29 +164,39 @@ export class Input {
       this.drag = { kind: 'segment', line: seg.line, seg: seg.seg, cursor: p, last: null };
       return this.begin(e);
     }
+    this.panning = !!this.view;
   }
 
   private begin(e: PointerEvent) {
+    this.dragId = e.pointerId;
     this.canvas.setPointerCapture?.(e.pointerId);
     this.canvas.style.cursor = 'grabbing';
     this.hooks.click();
   }
 
   startResource(res: Resource, e: PointerEvent) {
-    if (!this.hooks.canInteract()) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const p = this.r.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    if (!this.hooks.canInteract() || this.drag || this.touches.size) return;
+    const p = this.world(e);
     this.drag = { kind: 'resource', res, cursor: p, target: null };
+    this.dragId = e.pointerId;
+    // The dock is rebuilt while dragging; a removed element would lose the touch.
+    this.canvas.setPointerCapture?.(e.pointerId);
     this.canvas.style.cursor = 'grabbing';
   }
 
   private move(e: PointerEvent) {
     const g = this.hooks.game();
     if (!g) return;
-    const rect = this.canvas.getBoundingClientRect();
-    const p = this.r.toWorld(e.clientX - rect.left, e.clientY - rect.top);
-    this.hover = p;
+    if (this.panning) {
+      if (this.touches.has(e.pointerId)) this.pan(e);
+      return;
+    }
+    const p = this.world(e);
+    this.hover = e.pointerType === 'touch' ? null : p;
     const d = this.drag;
+    if (d && e.pointerId !== this.dragId) return;
+    const at = this.screen(e);
+    if (Math.hypot(at.x - this.holdFrom.x, at.y - this.holdFrom.y) > 10) clearTimeout(this.holdTimer);
     if (!d) {
       this.updateCursor(g, p);
       return;
@@ -187,10 +274,11 @@ export class Input {
     return seg?.pt ?? null;
   }
 
-  private up(_e: PointerEvent) {
+  private up(e: PointerEvent) {
+    if (this.release(e)) return;
     const g = this.hooks.game();
     const d = this.drag;
-    if (!g || !d) return;
+    if (!g || !d || e.pointerId !== this.dragId) return;
     const p = d.cursor;
     if (d.kind === 'train') {
       const seg = g.segmentAt(p, Math.max(22, this.px(22)));
@@ -258,6 +346,7 @@ export class Input {
       g.deleteLine(d.line);
       this.hooks.changed();
     }
+    clearTimeout(this.holdTimer);
     this.drag = null;
     this.prev = null;
     this.canvas.style.cursor = '';
