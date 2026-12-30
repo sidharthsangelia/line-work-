@@ -45,7 +45,10 @@ export class Renderer {
   padTop = 76;
   padBottom = 96;
   insetLeft = 0;
-  private vignette: CanvasGradient | null = null;
+  /** Grid, water and vignette, repainted only when the camera, size or city changes. */
+  private bg = document.createElement('canvas').getContext('2d', { alpha: false })!;
+  private bgKey = '';
+  private bgWater: Game['water'] | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -59,10 +62,9 @@ export class Renderer {
     this.H = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.W * this.dpr);
     this.canvas.height = Math.round(this.H * this.dpr);
-    const g = this.ctx.createRadialGradient(this.W / 2, this.H / 2, Math.min(this.W, this.H) * 0.3, this.W / 2, this.H / 2, Math.max(this.W, this.H) * 0.75);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, 'rgba(0,4,14,0.55)');
-    this.vignette = g;
+    this.bg.canvas.width = this.canvas.width;
+    this.bg.canvas.height = this.canvas.height;
+    this.bgKey = '';
   }
 
   /** Camera that fits the given world rect inside the play area. */
@@ -71,13 +73,19 @@ export class Renderer {
     const vh = this.H - this.padTop - this.padBottom;
     const bw = (b.maxX - b.minX) * pad;
     const bh = (b.maxY - b.minY) * pad;
-    const s = clamp(Math.min(vw / bw, vh / bh), 0.28, 1.7);
+    const s = clamp(Math.min(vw / bw, vh / bh), 0.12, 1.7);
     const cx = (b.minX + b.maxX) / 2 - this.insetLeft / 2 / s;
     const cy = (b.minY + b.maxY) / 2 - (this.padTop - this.padBottom) / 2 / s;
     return { x: cx, y: cy, s };
   }
 
   follow(target: Camera, dt: number) {
+    // Settle once within a fraction of a pixel, so the cached background can be reused.
+    const { x, y, s } = this.cam;
+    if (Math.hypot(target.x - x, target.y - y) * s < 0.2 && Math.abs(target.s / s - 1) * Math.max(this.W, this.H) < 0.2) {
+      this.cam = { ...target };
+      return;
+    }
     const k = 1 - Math.exp(-dt * 2.2);
     this.cam.x = lerp(this.cam.x, target.x, k);
     this.cam.y = lerp(this.cam.y, target.y, k);
@@ -101,14 +109,15 @@ export class Renderer {
 
   draw(g: Game, drag: Drag | null, now: number, hover: V | null) {
     const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = C.bg;
-    ctx.fillRect(0, 0, this.W, this.H);
-
+    const key = `${this.cam.x},${this.cam.y},${this.cam.s}`;
+    if (key !== this.bgKey || g.water !== this.bgWater) {
+      this.bgKey = key;
+      this.bgWater = g.water;
+      this.paintBackground(g);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.bg.canvas, 0, 0);
     this.worldTransform();
-    this.drawGrid();
-    this.drawWater(g);
-    this.drawBounds(g);
 
     for (const l of g.lines) this.drawLine(g, l, now, drag);
     for (const l of g.lines) for (const t of l.trains) if (!(drag?.kind === 'train' && drag.train === t)) this.drawTrain(g, t);
@@ -116,12 +125,26 @@ export class Renderer {
     this.drawDrag(g, drag, now);
     if (!drag && hover) this.drawHover(g, hover);
     if (g.over && g.overStation) this.drawGameOverFocus(g.overStation, now);
+  }
 
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    if (this.vignette) {
-      ctx.fillStyle = this.vignette;
-      ctx.fillRect(0, 0, this.W, this.H);
-    }
+  private paintBackground(g: Game) {
+    const main = this.ctx;
+    const ctx = (this.ctx = this.bg);
+    const { W, H, dpr } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    this.worldTransform();
+    this.drawGrid();
+    this.drawWater(g);
+    this.drawBounds(g);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,4,14,0.55)');
+    ctx.fillStyle = v;
+    ctx.fillRect(0, 0, W, H);
+    this.ctx = main;
   }
 
   private drawGrid() {
@@ -355,13 +378,13 @@ export class Renderer {
       // passengers in this unit
       ctx.fillStyle = C.bg;
       const slice = pax.slice(k * cap, k * cap + cap);
+      ctx.beginPath();
       slice.forEach((p, i) => {
         const col = i % 3;
         const row = Math.floor(i / 3);
-        ctx.beginPath();
         shapePath(ctx, p.dest, -7.5 + col * 7.5, -3.2 + row * 6.4, 2.4);
-        ctx.fill();
       });
+      ctx.fill();
       ctx.restore();
     }
   }
@@ -430,13 +453,13 @@ export class Renderer {
     const per = 6;
     const x0 = s.pos.x + SR + 12;
     const y0 = s.pos.y - 6;
+    ctx.beginPath();
     s.queue.forEach((p, i) => {
       const col = i % per;
       const row = Math.floor(i / per);
-      ctx.beginPath();
       shapePath(ctx, p.dest, x0 + col * 10.5, y0 + row * 11, 3.6);
-      ctx.fill();
     });
+    ctx.fill();
   }
 
   private drawDrag(g: Game, drag: Drag | null, now: number) {
