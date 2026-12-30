@@ -19,5 +19,11 @@ export const ICONS = {
   music: svg('<path d="M12 22V8l13-3v14" /><circle cx="9" cy="22" r="3" fill="currentColor"/><circle cx="22" cy="19" r="3" fill="currentColor"/>', 20),
   musicOff: svg('<path d="M12 22V8l13-3v14" opacity=".45"/><circle cx="9" cy="22" r="3" fill="currentColor" opacity=".45"/><circle cx="22" cy="19" r="3" fill="currentColor" opacity=".45"/><path d="M5 5l22 22"/>', 20),
   menu: svg('<path d="M7 10h18M7 16h18M7 22h18"/>', 20),
+  bus: svg('<rect x="5" y="9" width="22" height="13" rx="3"/><path d="M5 16h22M12 9v7M20 9v7" opacity=".6"/><circle cx="10.5" cy="24" r="2" fill="currentColor"/><circle cx="21.5" cy="24" r="2" fill="currentColor"/>'),
+  relief: svg('<circle cx="10" cy="11" r="3"/><circle cx="10" cy="22" r="3"/><path d="M17 16.5h11M24 12l4.5 4.5L24 21"/>'),
+  undo: svg('<path d="M12 8l-6 6 6 6"/><path d="M6 14h12a7 7 0 0 1 0 12h-4"/>'),
+  depot: svg('<path d="M4 26V14l12-7 12 7v12"/><rect x="10" y="17" width="12" height="9" rx="2" fill="currentColor" stroke="none"/>'),
+  platform: svg('<path d="M4 23h24M8 27h16" /><path d="M9 18V9M16 18V6M23 18V9" stroke-width="3"/>'),
+  quick: svg('<circle cx="16" cy="17" r="10"/><path d="M16 11v6l4 3M13 3h6"/>'),
   passenger: svg('<circle cx="16" cy="10" r="4.5" fill="currentColor" stroke="none"/><path d="M8 27c0-6 3.5-9 8-9s8 3 8 9" fill="currentColor" stroke="none"/>', 22),
 };
