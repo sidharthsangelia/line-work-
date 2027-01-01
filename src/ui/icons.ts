@@ -6,6 +6,9 @@ export const ICONS = {
   express: svg(
     '<rect x="4" y="11" width="22" height="11" rx="3" fill="currentColor" stroke="none"/><path d="M28 9l-3 7h4l-4 8" stroke-width="1.8"/>',
   ),
+  bullet: svg('<path d="M3 22h20c4 0 6-3 6-5.5S27 11 23 11H8c-3 0-5 2-5 5z" fill="currentColor" stroke="none"/><path d="M4 26h22" opacity=".5"/>'),
+  double: svg('<rect x="5" y="6" width="22" height="18" rx="3" fill="currentColor" stroke="none"/><path d="M5 15h22" stroke="var(--bg, #000)" stroke-width="1.6"/><path d="M8 28h16" opacity=".5"/>'),
+  maglev: svg('<rect x="5" y="9" width="22" height="10" rx="3" fill="currentColor" stroke="none"/><path d="M6 24h20" stroke-dasharray="3 3"/><path d="M6 28h20" opacity=".5"/>'),
   car: svg('<rect x="5" y="11" width="22" height="11" rx="3"/><path d="M11 16.5h10" opacity=".6"/>'),
   interchange: svg('<circle cx="16" cy="16" r="11"/><circle cx="16" cy="16" r="5.5"/>'),
   tunnel: svg('<path d="M4 24h24"/><path d="M8 24v-6a8 8 0 0 1 16 0v6"/><path d="M12 24v-5a4 4 0 0 1 8 0v5" opacity=".55"/>'),

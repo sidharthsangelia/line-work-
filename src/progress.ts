@@ -44,7 +44,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'vip', name: 'Red carpet', desc: 'Get ten VIPs there on time in one run.', done: (g) => g.vips >= 10 },
   { id: 'bus', name: 'Mixed transit', desc: 'Run two minibus links at once.', done: (g) => g.buses.length >= 2 },
   { id: 'extreme', name: 'No regrets', desc: 'Deliver 200 passengers in Extreme.', done: (g) => g.mode === 'extreme' && g.score >= 200 },
-  { id: 'world', name: 'World tour', desc: 'Play all ten cities.', done: (_g, life) => CITIES.every((c) => life.cities[c.id]) },
+  { id: 'world', name: 'World tour', desc: 'Play every city.', done: (_g, life) => CITIES.every((c) => life.cities[c.id]) },
   { id: 'streak', name: 'Regular commuter', desc: 'Keep a seven day streak on the Daily Line.', done: (_g, _l, streak) => streak >= 7 },
   { id: 'maker', name: 'Cartographer', desc: 'Deliver 100 passengers on a map you were sent or made.', done: (g) => g.city.id === 'custom' && g.score >= 100 },
   { id: 'puzzles', name: 'Problem solved', desc: 'Solve every puzzle.', done: () => PUZZLES.every((p) => getSolved()[p.id]) },

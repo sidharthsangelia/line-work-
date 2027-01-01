@@ -1,7 +1,7 @@
 import { type V, clamp, lerp } from './geom';
 import type { Drag } from './input';
 import { shapePath } from './shapes';
-import { type Game, type Line, type Passenger, type Station, type Train, HANDLE_LEN } from './sim';
+import { type Game, type Line, type Passenger, type Station, type Train, HANDLE_LEN, TRAINS } from './sim';
 import { C, tint } from './themes';
 import { WORLD } from './world';
 
@@ -525,7 +525,8 @@ export class Renderer {
     const ctx = this.ctx;
     const line = t.line;
     if (line.stations.length < 2 && !ghost) return;
-    const cap = 6;
+    const cap = TRAINS[t.kind].seats;
+    const cols = cap > 6 ? 6 : 3;
     const units = 1 + t.cars;
     const pax = t.pax;
     for (let k = units - 1; k >= 0; k--) {
@@ -563,20 +564,49 @@ export class Renderer {
         roundRect(ctx, -TRAIN_L / 2 - 4, -TRAIN_W / 2 - 4, TRAIN_L + 8, TRAIN_W + 8, 6);
         ctx.stroke();
       }
-      if (t.express && k === 0) {
+      if (t.kind === 'double') {
+        // Two decks: a line along every car.
+        ctx.fillStyle = C.bg + '88';
+        ctx.fillRect(-TRAIN_L / 2, -0.6, TRAIN_L, 1.2);
+      }
+      if (t.kind !== 'loco' && t.kind !== 'double' && k === 0) {
         ctx.strokeStyle = C.stationStroke;
         ctx.lineWidth = 2;
-        roundRect(ctx, -TRAIN_L / 2 - 2.5, -TRAIN_W / 2 - 2.5, TRAIN_L + 5, TRAIN_W + 5, 5);
+        if (t.kind === 'maglev') ctx.setLineDash([3, 3]);
+        roundRect(ctx, -TRAIN_L / 2 - 2.5, -TRAIN_W / 2 - 2.5, TRAIN_L + 5, TRAIN_W + 5, t.kind === 'bullet' ? 8 : 5);
         ctx.stroke();
+        ctx.setLineDash([]);
+        if (t.kind === 'bullet') {
+          // Pointed noses at both ends.
+          ctx.fillStyle = C.stationStroke;
+          for (const s of [-1, 1]) {
+            ctx.beginPath();
+            ctx.moveTo(s * (TRAIN_L / 2 + 7), 0);
+            ctx.lineTo(s * (TRAIN_L / 2 + 2), -3.5);
+            ctx.lineTo(s * (TRAIN_L / 2 + 2), 3.5);
+            ctx.fill();
+          }
+        }
       }
       // passengers in this unit
-      this.drawRiders(g, pax.slice(k * cap, k * cap + cap), (i) => ({ x: -7.5 + (i % 3) * 7.5, y: -3.2 + Math.floor(i / 3) * 6.4 }), 2.4, C.bg);
+      const gap = 22.5 / cols;
+      this.drawRiders(g, pax.slice(k * cap, k * cap + cap), (i) => ({ x: -11.25 + gap / 2 + (i % cols) * gap, y: -3.2 + Math.floor(i / cols) * 6.4 }), cols > 3 ? 1.5 : 2.4, C.bg);
       ctx.restore();
     }
   }
 
   private drawStation(g: Game, real: Station, now: number) {
     // Nerves show: a station close to failing trembles.
+    if (real.hidden) {
+      // Fog: something is out there.
+      this.ctx.fillStyle = C.stationStroke;
+      this.ctx.globalAlpha = 0.18;
+      this.ctx.beginPath();
+      this.ctx.arc(real.pos.x, real.pos.y, 4, 0, Math.PI * 2);
+      this.ctx.fill();
+      this.ctx.globalAlpha = 1;
+      return;
+    }
     const shake = this.effects && real.crowd > 0.6 && !g.over ? (real.crowd - 0.6) * 5 : 0;
     const s = shake ? { ...real, pos: { x: real.pos.x + Math.sin(now * 0.07) * shake, y: real.pos.y + Math.cos(now * 0.09) * shake } } : real;
     const ctx = this.ctx;
@@ -636,6 +666,20 @@ export class Renderer {
     shapePath(ctx, s.shape, s.pos.x, s.pos.y, r);
     ctx.fill();
     ctx.stroke();
+
+    if (s.landmark) {
+      // A small tag under the station: A(irport), U(niversity), H(ospital).
+      const y = s.pos.y + r + 13;
+      ctx.fillStyle = s.landmark === 'hospital' ? C.danger : C.stationStroke;
+      ctx.beginPath();
+      ctx.arc(s.pos.x, y, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.bg;
+      ctx.font = '700 10px "Space Grotesk", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(s.landmark[0].toUpperCase(), s.pos.x, y + 0.5);
+    }
 
     // Waiting passengers
     const cap = g.capacity(s);

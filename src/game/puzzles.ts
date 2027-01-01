@@ -15,6 +15,9 @@ export interface PuzzleDef {
   rate: number;
   cars: number;
   express: number;
+  bullets?: number;
+  doubles?: number;
+  maglevs?: number;
 }
 
 const PALETTE = ['#2ee6ff', '#ff4fa3', '#ffb72e', '#b6ff3b', '#9d7bff', '#ff6b4a', '#3dffb4', '#f2f5ff'];
@@ -33,11 +36,16 @@ interface Spec {
   crossings?: number;
   cars?: number;
   express?: number;
+  bullets?: number;
+  doubles?: number;
+  maglevs?: number;
   rate?: number;
   rule?: RuleId;
   bridge?: boolean;
   rivers?: River[];
   seas?: P[][];
+  /** 2 medium, 3 hard. */
+  level?: 2 | 3;
 }
 
 const SPECS: Spec[] = [
@@ -117,6 +125,57 @@ const SPECS: Spec[] = [
     goal: 80, times: [135, 165, 215], lines: 4, trains: 5, crossings: 3, rate: 0.07,
     rivers: [{ w: 44, pts: [[-240, -700], [-210, -300], [-230, 0], [-200, 300], [-240, 700]] }, { w: 44, pts: [[260, -700], [270, -250], [250, 30], [220, 300], [260, 700]] }],
   },
+  {
+    name: 'Bullet run',
+    hint: 'The bullet only stops at the ends of its line, and at interchanges.',
+    map: 'o -380 -40, o -330 90, t -250 -120, o -200 40, s 380 0, s 330 -120, t 330 120',
+    goal: 40, times: [130, 160, 205], lines: 2, trains: 1, bullets: 1, level: 2,
+  },
+  {
+    name: 'Double-decker',
+    hint: 'A crowd, two lines and one double-decker.',
+    map: 'o -280 -90, o -250 100, o -120 -160, o -90 150, t 60 -40, s 250 -120, s 260 110, t 100 160',
+    goal: 60, times: [125, 150, 195], lines: 2, trains: 1, doubles: 1, rate: 0.08, level: 2,
+  },
+  {
+    name: 'Low tide',
+    hint: 'Every afternoon the tide comes in. The maglev doesn’t notice.',
+    map: 'o -260 -140, t -60 -170, o 160 -150, t 300 -120, s -250 150, o -50 170, s 140 150, o 290 160',
+    goal: 50, times: [135, 165, 210], lines: 2, trains: 1, maglevs: 1, crossings: 2, bridge: true, rule: 'tides', level: 2,
+    rivers: [{ w: 100, pts: [[-1060, 0], [-300, 20], [0, -10], [300, 15], [1060, 0]] }],
+  },
+  {
+    name: 'Morning rush',
+    hint: 'Everyone heads for the squares in the morning, and home at night.',
+    map: 'o -320 -100, o -300 110, o -170 -180, o -150 180, t -60 0, o 60 -190, o 80 190, s 250 -80, s 260 90, t 380 0',
+    goal: 60, times: [115, 140, 180], lines: 3, trains: 3, rule: 'commute', rate: 0.065, level: 2,
+  },
+  {
+    name: 'Lone engine',
+    hint: 'Ten stations, one line, one engine. Carriages help.',
+    map: 'o -300 -120, t -150 -170, s 0 -130, o 150 -170, t 300 -100, s 290 100, o 140 160, t 0 120, o -150 160, s -290 90',
+    goal: 55, times: [130, 160, 205], lines: 1, trains: 1, cars: 3, rate: 0.06, level: 3,
+  },
+  {
+    name: 'Canal rings',
+    hint: 'Six blocks between canals, just enough bridges, and the water slows you down.',
+    map: 'o -330 -140, t -300 120, s -120 -160, o -90 130, t 110 -150, o 120 140, s 320 -120, o 330 130, t 0 -20',
+    goal: 60, times: [155, 190, 245], lines: 3, trains: 3, crossings: 5, bridge: true, rule: 'canals', level: 3,
+    rivers: [{ w: 34, pts: [[-210, -700], [-200, 0], [-210, 700]] }, { w: 34, pts: [[220, -700], [210, 0], [220, 700]] }, { w: 30, pts: [[-1060, 40], [0, 60], [1060, 40]] }],
+  },
+  {
+    name: 'Bottleneck',
+    hint: 'Three districts, two tunnels, and everyone needs something next door.',
+    map: 'o -380 -120, o -330 110, t -250 -10, o -40 -160, s 0 0, o 40 160, s 280 -140, t 330 30, o 390 160, s -400 20',
+    goal: 90, times: [130, 160, 205], lines: 4, trains: 5, crossings: 2, rate: 0.08, level: 3,
+    rivers: [{ w: 50, pts: [[-160, -700], [-140, 0], [-170, 700]] }, { w: 50, pts: [[170, -700], [150, 0], [180, 700]] }],
+  },
+  {
+    name: 'Nine shapes, two lines',
+    hint: 'Every station is different, and you only get two colours.',
+    map: 'o -250 -130, t -80 -170, s 100 -140, p 260 -90, x 270 90, d 90 160, g -90 150, w -260 90, * 0 0',
+    goal: 40, times: [100, 120, 155], lines: 2, trains: 4, level: 3,
+  },
 ];
 
 export const PUZZLES: CityDef[] = SPECS.map((s, i) => ({
@@ -124,7 +183,7 @@ export const PUZZLES: CityDef[] = SPECS.map((s, i) => ({
   name: s.name,
   country: '',
   tagline: s.hint,
-  difficulty: 1,
+  difficulty: s.level ?? 1,
   start: [0, 0],
   lines: s.lines,
   maxLines: s.lines,
@@ -150,6 +209,9 @@ export const PUZZLES: CityDef[] = SPECS.map((s, i) => ({
     rate: s.rate ?? 0.055,
     cars: s.cars ?? 0,
     express: s.express ?? 0,
+    bullets: s.bullets,
+    doubles: s.doubles,
+    maglevs: s.maglevs,
   },
 }));
 

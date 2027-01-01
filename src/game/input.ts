@@ -1,12 +1,12 @@
 import { type V, clamp } from './geom';
 import type { Camera, Renderer } from './render';
-import { type Game, type Line, type Shape, type Station, type Train, COMMON, RARE } from './sim';
+import { type Game, type Line, type Shape, type Station, type Train, type TrainKind, COMMON, RARE, TRAINS } from './sim';
 import { WORLD } from './world';
 
 const HOLD_MS = 600;
 const MAX_ZOOM = 2.5;
 
-export type Resource = 'loco' | 'express' | 'car' | 'interchange' | 'bus' | 'relief';
+export type Resource = TrainKind | 'car' | 'interchange' | 'bus' | 'relief';
 const ON_STATION: Resource[] = ['interchange', 'bus', 'relief'];
 
 export type Drag =
@@ -331,8 +331,8 @@ export class Input {
     }
     const seg = g.segmentAt(p, Math.max(26, this.px(22)));
     if (seg) {
-      if (g.addTrain(seg.line, res === 'express', p)) this.hooks.changed();
-      else this.hooks.warn(res === 'express' ? 'No express trains available.' : 'No locomotives available.');
+      if (g.addTrain(seg.line, res as TrainKind, p)) this.hooks.changed();
+      else this.hooks.warn(`No ${res === 'loco' ? 'locomotives' : `${res} trains`} available.`);
     }
   }
 
@@ -406,7 +406,8 @@ export class Input {
       else if (g.removeStation(here)) this.hooks.say('Station taken off its lines.');
     } else if (e.key === 't') {
       const l = mine.sort((a, b) => a.trains.length - b.trains.length)[0];
-      if (l && !g.addTrain(l, g.inv.locos <= 0, here.pos)) this.hooks.warn('No trains available.');
+      const kind = (Object.keys(TRAINS) as TrainKind[]).find((k) => g.inv[TRAINS[k].stock] > 0);
+      if (l && !(kind && g.addTrain(l, kind, here.pos))) this.hooks.warn('No trains available.');
     } else if (e.key === 'c') {
       if (mine[0] && !g.addCarriageToLine(mine[0])) this.hooks.warn('No carriages available.');
     } else if (e.key === 'i') g.setInterchange(here);

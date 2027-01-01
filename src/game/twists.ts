@@ -29,7 +29,7 @@ export const EVENTS: Record<EventKind, { name: string; soon: string; on: string 
 
 // ---- Signature city rules ------------------------------------------------------
 
-export type RuleId = 'nights' | 'cafes' | 'express' | 'crush' | 'monsoon' | 'heat' | 'ferries' | 'vertical' | 'hills' | 'wall';
+export type RuleId = 'nights' | 'cafes' | 'express' | 'crush' | 'monsoon' | 'heat' | 'ferries' | 'vertical' | 'hills' | 'wall' | 'tides' | 'canals' | 'commute' | 'carnival' | 'boom' | 'skyrail' | 'showers' | 'danfo';
 
 export const CITY_RULES: Record<RuleId, { name: string; desc: string }> = {
   nights: { name: 'Night service', desc: 'Weekends are busier, but trains run faster.' },
@@ -42,6 +42,14 @@ export const CITY_RULES: Record<RuleId, { name: string; desc: string }> = {
   vertical: { name: 'Vertical city', desc: 'Stations hold 3 more people, but more people travel.' },
   hills: { name: 'Hills', desc: 'Trains climb north slowly and roll south quickly.' },
   wall: { name: 'Divided city', desc: 'Crossing the wall uses up a bridge until it falls in week 4.' },
+  tides: { name: 'High tide', desc: 'Every afternoon the tide comes in, and trains crawl across the water.' },
+  canals: { name: 'Canal rings', desc: 'Bridges come three at a time, but every crossing slows trains a little.' },
+  commute: { name: 'Commuter tides', desc: 'Mornings, everyone heads for the squares. Evenings, everyone heads home.' },
+  carnival: { name: 'Carnival', desc: 'Every other week a three-day festival takes over the city.' },
+  skyrail: { name: 'Skyrail', desc: 'Monorails run straight through buildings: three extra crossings, but no line can have more than 8 stops.' },
+  showers: { name: 'Afternoon showers', desc: 'A tropical downpour slows every train each afternoon.' },
+  danfo: { name: 'Danfo city', desc: 'Start with two minibuses, and get another one every week.' },
+  boom: { name: 'Boomtown', desc: 'New stations arrive half as fast again, and two locomotives come each week.' },
 };
 
 /** Week index in which Berlin's wall comes down. */

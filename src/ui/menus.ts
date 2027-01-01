@@ -23,7 +23,7 @@ export function showPuzzles(play: (city: CityDef) => void) {
         const p = c.puzzle!;
         const t = solved[c.id];
         return `<button class="card" data-puzzle="${i}">
-          <span class="card-top">${i + 1}. ${c.name}${t ? medalDot(puzzleMedal(p, t)) : ''}</span>
+          <span class="card-top">${i + 1}. ${c.name}${t ? medalDot(puzzleMedal(p, t)) : ''}${c.difficulty > 1 ? ` <span class="dim small">${c.difficulty === 2 ? 'medium' : 'hard'}</span>` : ''}</span>
           <span class="dim small">${c.tagline}</span>
           <span class="card-foot">${t ? `Best ${clock(t)}` : `${p.goal} passengers in ${clock(p.limit)}`}</span>
         </button>`;

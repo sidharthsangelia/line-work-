@@ -25,8 +25,11 @@ function bot(g: Game) {
   }
   const byNeed = [...g.lines].sort((a, b) => a.trains.length / a.total - b.trains.length / b.total);
   for (const l of byNeed) {
-    if (g.inv.locos > 0) g.addTrain(l, false, l.stations[0].pos);
-    else if (g.inv.express > 0) g.addTrain(l, true, l.stations[1].pos);
+    if (g.inv.locos > 0) g.addTrain(l, 'loco', l.stations[0].pos);
+    else if (g.inv.express > 0) g.addTrain(l, 'express', l.stations[1].pos);
+    else if (g.inv.maglevs > 0) g.addTrain(l, 'maglev', l.stations[1].pos);
+    else if (g.inv.doubles > 0) g.addTrain(l, 'double', l.stations[1].pos);
+    else if (g.inv.bullets > 0) g.addTrain(l, 'bullet', l.stations[0].pos);
     else if (g.inv.cars > 0 && l.trains.length) g.addCarriageToLine(l);
     break;
   }

@@ -1,7 +1,7 @@
 import { CITIES, type CityDef } from './game/cities';
 import { decodeMap, playable, toCity } from './game/custom';
 import type { WeekStat } from './game/director';
-import { type Game, type Mode, RULES, WEEK_SECONDS } from './game/sim';
+import { type Game, type Mode, RULES, SCORED, WEEK_SECONDS } from './game/sim';
 import { MUTATOR_IDS, type Mutator } from './game/twists';
 
 export interface Challenge {
@@ -33,8 +33,8 @@ export function parseChallenge(query: string): Challenge | 'bad' | null {
   const version = int(q.get('v'), 1e6);
   const beat = q.has('beat') ? int(q.get('beat'), 1e6) : undefined;
   // Endless has no final score, so it can't be a challenge.
-  if (!city || (mode !== 'normal' && mode !== 'extreme') || seed === null || version === null || beat === null || mutator === undefined) return 'bad';
-  return { city, mode, seed, beat, pace, mutator, stale: version !== RULES };
+  if (!city || !SCORED.includes(mode as Mode) || seed === null || version === null || beat === null || mutator === undefined) return 'bad';
+  return { city, mode: mode as Mode, seed, beat, pace, mutator, stale: version !== RULES };
 }
 
 /** Score at the end of each week, finishing with the final score. */
@@ -64,7 +64,7 @@ export function challengeQuery(g: Game) {
 export function resultText(g: Game, history: WeekStat[], origin: string) {
   const title = g.tag.daily ? `Linework Daily ${g.tag.daily}${g.tag.practice ? ' (practice)' : ''}` : g.tag.weekly ? `Linework Weekly Twist ${g.tag.weekly}` : 'Linework';
   const weeks = history.map((h) => (h.peak > 0.55 ? '🟥' : h.peak > 0.3 ? '🟨' : '🟩')).join('');
-  return `${title} · ${g.city.name}${g.mode === 'extreme' ? ' · Extreme' : ''}
+  return `${title} · ${g.city.name}${g.mode !== 'normal' ? ` · ${g.mode[0].toUpperCase()}${g.mode.slice(1)}` : ''}
 ${g.score.toLocaleString()} passengers in ${g.week + 1} ${g.week ? 'weeks' : 'week'}
 ${weeks}
 ${origin}/${g.fair ? challengeQuery(g) : ''}`;

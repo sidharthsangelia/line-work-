@@ -7,7 +7,7 @@ import { Input, type Resource } from './game/input';
 import { PUZZLE_SEED, PUZZLES, puzzleMedal } from './game/puzzles';
 import { Renderer } from './game/render';
 import { shapeSVG } from './game/shapes';
-import { Game, type Mode, type NetLine, type RunTag, type Shape, type Upgrade, WEEK_SECONDS } from './game/sim';
+import { Game, LANDMARKS, type Mode, type NetLine, type RunTag, SCORED, type Shape, TOUR_LEGS, TOUR_WEEKS, type Upgrade, WEEK_SECONDS } from './game/sim';
 import { C, applyTheme, tint } from './game/themes';
 import { CITY_RULES, type CityEvent, EVENTS, MUTATORS, type Mutator } from './game/twists';
 import { MEDALS, award, cityMedal } from './progress';
@@ -55,6 +55,11 @@ const MODES: { id: Mode; name: string; desc: string }[] = [
   { id: 'normal', name: 'Normal', desc: 'One overcrowded station ends the run.' },
   { id: 'endless', name: 'Endless', desc: 'No game over. Build at your own pace.' },
   { id: 'extreme', name: 'Extreme', desc: 'Track is permanent: once laid, it can’t be moved or removed.' },
+  { id: 'blitz', name: 'Blitz', desc: 'Six minutes on the clock and a city in a hurry. Deliver as many as you can.' },
+  { id: 'brutal', name: 'Brutal', desc: 'Stations overflow twice as fast, no relief bus, and the city never goes easy on you.' },
+  { id: 'fog', name: 'Fog', desc: 'You only see stations near your network. Build outwards to find the rest.' },
+  { id: 'tour', name: 'World Tour', desc: `Survive ${TOUR_WEEKS} weeks in each of ${TOUR_LEGS} cities. Pick a perk between them; your score carries on.` },
+  { id: 'chaos', name: 'Chaos', desc: 'A city event every couple of days: matches, storms, closures and power cuts.' },
   { id: 'sandbox', name: 'Sandbox', desc: 'Everything unlocked, no pressure. Double-click the map to add stations.' },
 ];
 const RECORDED = MODES.filter((m) => m.id !== 'sandbox');
@@ -64,6 +69,9 @@ const UPGRADES: Record<Upgrade, { name: string; desc: string; icon: string }> = 
   interchange: { name: 'Interchange', desc: 'Bigger station capacity and much faster transfers.', icon: ICONS.interchange },
   tunnel: { name: '+2 Crossings', desc: 'Two more ways across the water.', icon: ICONS.tunnel },
   express: { name: 'Express Train', desc: 'A locomotive that runs about 60% faster.', icon: ICONS.express },
+  bullet: { name: 'Bullet Train', desc: 'Twice as fast, but only stops at interchanges and the ends of its line.', icon: ICONS.bullet },
+  double: { name: 'Double-decker', desc: 'Twice the seats, but slower and slow to board.', icon: ICONS.double },
+  maglev: { name: 'Maglev', desc: 'A little faster, and rain, hills and water never slow it.', icon: ICONS.maglev },
   bus: { name: 'Minibus', desc: 'Drop on a station to link it to its nearest neighbour, no track needed.', icon: ICONS.bus },
   depot: { name: 'Better Engines', desc: 'Every train runs 12% faster.', icon: ICONS.depot },
   platform: { name: 'Longer Platforms', desc: 'Every station holds 2 more people.', icon: ICONS.platform },
@@ -323,7 +331,7 @@ function setPreview() {
 $('btn-play').addEventListener('click', () => startGame());
 $('btn-challenge').addEventListener('click', () => {
   // Endless has no final score to beat.
-  startGame(selectedCity, selectedMode === 'extreme' ? 'extreme' : 'normal', { seed: newSeed(), tag: {} });
+  startGame(selectedCity, SCORED.includes(selectedMode) ? selectedMode : 'normal', { seed: newSeed(), tag: {} });
 });
 $('btn-puzzles').addEventListener('click', () => showPuzzles(startPuzzle));
 $('btn-settings').addEventListener('click', () => showSettings(applySettings));
@@ -383,7 +391,49 @@ interface Shared {
 }
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 
+type Tour = NonNullable<RunTag['tour']>;
+const totalOf = (g: Game) => g.score + (g.tag.tour?.banked ?? 0);
+/** A World Tour keeps one record, whichever city it starts in. */
+const bestCity = (g: Game) => (g.mode === 'tour' ? 'tour' : g.city.id);
+
+function startTour(tour: Tour) {
+  const g = new Game(CITIES.find((c) => c.id === tour.cities[tour.leg])!, 'tour', undefined, renderer.H > renderer.W);
+  g.tag = { tour };
+  for (const u of tour.picks) g.chooseUpgrade(u);
+  claimSlot(g);
+  store(g);
+  enterGame(g);
+}
+
+function newTour(first: CityDef): Tour {
+  const rest = CITIES.filter((c) => c !== first).sort(() => Math.random() - 0.5);
+  return { leg: 0, banked: 0, cities: [first, ...rest.slice(0, TOUR_LEGS - 1)].map((c) => c.id), picks: [] };
+}
+
+/** Between cities of a World Tour: bank the score and pick a perk to take along. */
+function showLeg(g: Game) {
+  const tour = g.tag.tour!;
+  if (tour.leg + 1 >= TOUR_LEGS) return showGameOver(g);
+  const next = CITIES.find((c) => c.id === tour.cities[tour.leg + 1])!;
+  const pool: Upgrade[] = ['depot', 'platform', 'quick', 'line', 'carriage', 'interchange', 'express', 'tunnel', 'bullet', 'double', 'maglev'];
+  const options = pool.sort(() => Math.random() - 0.5).slice(0, 3);
+  openModal(`
+    <div class="eyebrow">City ${tour.leg + 1} of ${TOUR_LEGS} cleared · ${totalOf(g).toLocaleString()} passengers so far</div>
+    <h2>Next stop: ${next.name}</h2>
+    <p class="aside">${next.rule ? `<b>${CITY_RULES[next.rule].name}.</b> ${CITY_RULES[next.rule].desc} ` : ''}Pick one perk to take with you. You keep every perk for the rest of the tour.</p>
+    <div class="choices">
+      ${options.map((u) => `<button class="choice" data-up="${u}"><div class="choice-icon">${UPGRADES[u].icon}</div><div class="choice-name">${UPGRADES[u].name}</div><div class="choice-desc">${UPGRADES[u].desc}</div></button>`).join('')}
+    </div>`);
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-up]').forEach((b) =>
+    b.addEventListener('click', () => {
+      audio.click();
+      startTour({ ...tour, leg: tour.leg + 1, banked: totalOf(g), picks: [...tour.picks, b.dataset.up as Upgrade] });
+    }),
+  );
+}
+
 function startGame(city = selectedCity, mode = selectedMode, shared?: Shared) {
+  if (mode === 'tour') return startTour(newTour(city));
   const g = new Game(city, mode, shared?.seed, renderer.H > renderer.W, !!shared, shared?.mutator);
   g.tag = shared ? shared.tag : { pace: getPace(city.id, mode) };
   claimSlot(g);
@@ -405,6 +455,7 @@ function startDaily() {
 
 function replay(g: Game) {
   if (g.city.puzzle) return startPuzzle(g.city);
+  if (g.tag.tour) return startTour(newTour(CITIES.find((c) => c.id === g.tag.tour!.cities[0])!));
   const tag = g.tag.daily ? { ...g.tag, practice: true } : g.tag;
   startGame(g.city, g.mode, g.fair ? { seed: g.seed, tag, mutator: g.mutator } : undefined);
 }
@@ -447,6 +498,7 @@ function retireOldDaily() {
 function runLabel(g: Game) {
   if (g.city.puzzle) return `Puzzle ${PUZZLES.indexOf(g.city) + 1}`;
   const mode = MODES.find((m) => m.id === g.mode)!.name;
+  if (g.tag.tour) return `World Tour · city ${g.tag.tour.leg + 1} of ${TOUR_LEGS}`;
   if (g.tag.daily) return `Daily ${g.tag.daily}${g.tag.practice ? ' practice' : ''}`;
   if (g.tag.weekly) return `Weekly · ${MUTATORS[g.mutator!].name}`;
   if (g.tag.beat !== undefined) return `${mode} · beat ${g.tag.beat.toLocaleString()}`;
@@ -478,6 +530,7 @@ function enterGame(g: Game, resumed = false) {
   renderer.cam = { ...renderer.fit(cameraBounds(g)) };
   syncSpeed();
   if (g.pendingUpgrade) showUpgrade(g, g.week, g.pendingUpgrade);
+  else if (g.over && g.tag.tour && !g.overStation) showLeg(g);
   else if (g.city.puzzle) toast(`${g.city.tagline} Press play when you are ready.`);
   else if (resumed && !g.over) toast('Paused. Press play when you are ready.');
   else if (g.city.credit) toast(g.city.credit);
@@ -532,10 +585,21 @@ function handleEvents(g: Game) {
       case 'timeout':
         audio.gameOver();
         input.cancel();
-        showPuzzleResult(g);
+        if (g.city.puzzle) showPuzzleResult(g);
+        else {
+          store(g);
+          showGameOver(g);
+        }
         break;
       case 'station':
         audio.station();
+        if (e.station.landmark) toast(`New ${LANDMARKS[e.station.landmark].name.toLowerCase()}: ${LANDMARKS[e.station.landmark].desc}`);
+        break;
+      case 'leg':
+        store(g);
+        audio.week();
+        input.cancel();
+        showLeg(g);
         break;
       case 'connect':
         audio.connect(e.line.slot);
@@ -564,13 +628,13 @@ function showUpgrade(g: Game, week: number, options: Upgrade[]) {
   openModal(`
     <div class="eyebrow">Week ${week} complete</div>
     <h2>Choose an upgrade</h2>
-    <div class="bonus">${ICONS.loco}<span>+${g.mutator === 'rush' ? '2 locomotives' : '1 locomotive'} added</span></div>
+    <div class="bonus">${ICONS.loco}<span>+${g.weeklyLocos === 2 ? '2 locomotives' : '1 locomotive'} added</span></div>
     <div class="choices">
       ${options
         .map((u) => {
           const meta = UPGRADES[u];
           const icon = u === 'tunnel' && g.city.crossing === 'bridge' ? ICONS.bridge : meta.icon;
-          const name = u === 'tunnel' ? (g.city.crossing === 'bridge' ? '+2 Bridges' : '+2 Tunnels') : meta.name;
+          const name = u === 'tunnel' ? `+${g.city.rule === 'canals' ? 3 : 2} ${g.city.crossing === 'bridge' ? 'Bridges' : 'Tunnels'}` : meta.name;
           return `<button class="choice" data-up="${u}"><div class="choice-icon">${icon}</div><div class="choice-name">${name}</div><div class="choice-desc">${meta.desc}</div></button>`;
         })
         .join('')}
@@ -608,7 +672,7 @@ function finishRun(g: Game): RunRecord | null {
     at: Date.now(),
   };
   // Shared maps play by slightly different rules, so they keep out of the city records.
-  if (g.score && !g.fair && saveBest(g.city.id, g.mode, g.score)) savePace(g.city.id, g.mode, paceOf(g));
+  if (g.score && !g.fair && saveBest(bestCity(g), g.mode, totalOf(g)) && !g.tag.tour) savePace(g.city.id, g.mode, paceOf(g));
   recordRun(run, g.stations.length);
   earned = award(g, liveStreak(getDaily(), dayNumber()));
   return run;
@@ -617,10 +681,10 @@ function finishRun(g: Game): RunRecord | null {
 function showGameOver(g: Game) {
   if (g.city.puzzle) return showPuzzleResult(g);
   earned = [];
-  const prevBest = getBest(g.city.id, g.mode);
+  const prevBest = getBest(bestCity(g), g.mode);
   clearSlot(g);
   const run = finishRun(g);
-  const isBest = !g.fair && g.score > prevBest;
+  const isBest = !g.fair && totalOf(g) > prevBest;
   const { beat, daily, practice, weekly } = g.tag;
   const badge = (t: string) => `<div class="badge">${t}</div>`;
   const note = (t: string) => `<div class="dim small">${t}</div>`;
@@ -633,11 +697,12 @@ function showGameOver(g: Game) {
   const trains = g.lines.reduce((a, l) => a + l.trains.length, 0);
   openModal(
     `
-    <div class="eyebrow danger">A station overflowed</div>
-    <h2>${g.city.name} has ground to a halt</h2>
+    ${g.overStation ? `<div class="eyebrow danger">A station overflowed</div>
+    <h2>${g.city.name} has ground to a halt</h2>` : `<div class="eyebrow">${g.tag.tour ? `${TOUR_LEGS} cities, one score` : 'Time’s up'}</div>
+    <h2>${g.tag.tour ? 'World Tour complete' : `${g.city.name} kept moving`}</h2>`}
     <div class="final-row">
       <div>
-        <div class="final-score">${g.score.toLocaleString()}</div>
+        <div class="final-score">${totalOf(g).toLocaleString()}</div>
         <div class="dim">passengers delivered</div>
       </div>
       <div class="final-side">
@@ -746,7 +811,7 @@ function showChallenge(c: Challenge) {
   $('ch-yes').addEventListener('click', () => startGame(c.city, c.mode, { seed: c.seed, tag: { beat: c.beat, pace: c.pace }, mutator: c.mutator }));
 }
 
-const UP_NAMES: Record<string, string> = { line: 'New line', carriage: 'Carriage', interchange: 'Interchange', tunnel: 'Crossings', express: 'Express', bus: 'Minibus', depot: 'Better engines', platform: 'Longer platforms', quick: 'Quick stops' };
+const UP_NAMES: Record<string, string> = { line: 'New line', carriage: 'Carriage', interchange: 'Interchange', tunnel: 'Crossings', express: 'Express', bus: 'Minibus', depot: 'Better engines', platform: 'Longer platforms', quick: 'Quick stops', bullet: 'Bullet train', double: 'Double-decker', maglev: 'Maglev' };
 
 function showRecords() {
   const life = getLifetime();
@@ -851,18 +916,19 @@ function setText(id: string, v: string | number) {
 
 function syncHud(g: Game) {
   const p = g.city.puzzle;
-  setText('hud-score', p ? `${g.score}/${p.goal}` : g.score.toLocaleString());
-  setText('hud-day', p ? clock(Math.max(0, p.limit - g.t)) : DAYS[g.day]);
-  setText('hud-week', p ? 'LEFT' : `WEEK ${g.week + 1}`);
+  setText('hud-score', p ? `${g.score}/${p.goal}` : totalOf(g).toLocaleString());
+  const limit = g.timeLimit;
+  setText('hud-day', limit !== null ? clock(Math.max(0, limit - g.t)) : DAYS[g.day]);
+  setText('hud-week', limit !== null ? 'LEFT' : `WEEK ${g.week + 1}`);
   const lead = g.tag.pace?.length && g.t > 20 ? g.score - paceAt(g.tag.pace, g.t) : null;
   setText('hud-ghost', lead === null ? '' : `${lead < 0 ? '−' : '+'}${Math.abs(lead)}`);
   $('hud-ghost').title = g.fair ? 'Against your friend’s pace' : 'Against your best run';
   $('hud-ghost').classList.toggle('behind', !!lead && lead < 0);
   const e = g.event;
-  setText('hud-news', e && e.phase !== 'planned' ? `${e.phase === 'on' ? 'Now' : 'Soon'}: ${EVENTS[e.kind].name}` : g.monsoon ? 'Now: Monsoon' : '');
-  $('hud-news').classList.toggle('on', e?.phase === 'on' || g.monsoon);
+  setText('hud-news', e && e.phase !== 'planned' ? `${e.phase === 'on' ? 'Now' : 'Soon'}: ${EVENTS[e.kind].name}` : g.monsoon ? 'Now: Monsoon' : g.tide ? 'Now: High tide' : g.shower ? 'Now: Shower' : '');
+  $('hud-news').classList.toggle('on', e?.phase === 'on' || g.monsoon || g.tide || g.shower);
   const circ = 2 * Math.PI * 16;
-  const weekProg = ((p ? g.t / p.limit : (g.t % WEEK_SECONDS) / WEEK_SECONDS) * circ).toFixed(1);
+  const weekProg = ((limit !== null ? g.t / limit : (g.t % WEEK_SECONDS) / WEEK_SECONDS) * circ).toFixed(1);
   if (lastHud.arc !== weekProg) {
     lastHud.arc = weekProg;
     $('clock-arc').style.strokeDasharray = `${weekProg} ${circ}`;
@@ -924,6 +990,9 @@ function syncDock(force: boolean) {
     ['loco', ICONS.loco, inv.locos, 'Locomotive: drag onto a line'],
     ['car', ICONS.car, inv.cars, 'Carriage: drag onto a train'],
     ['express', ICONS.express, inv.express, 'Express train: drag onto a line'],
+    ['bullet', ICONS.bullet, inv.bullets, 'Bullet train: drag onto a line. Stops only at interchanges and line ends'],
+    ['double', ICONS.double, inv.doubles, 'Double-decker: drag onto a line. Twice the seats, slower'],
+    ['maglev', ICONS.maglev, inv.maglevs, 'Maglev: drag onto a line. Weather and terrain never slow it'],
     ['interchange', ICONS.interchange, inv.interchanges, 'Interchange: drag onto a station'],
     ['bus', ICONS.bus, inv.buses, 'Minibus: drag onto a station'],
     ['relief', ICONS.relief, inv.relief, 'Relief bus: drag onto a station to clear its platform. One a week.'],
@@ -985,7 +1054,7 @@ function syncHover(g: Game) {
     const line = s ? null : g.segmentAt(p, 12 / Math.min(1, renderer.cam.s))?.line;
     if (s) {
       const stuck = s.queue.filter((x) => !g.canTravel(x, s)).length;
-      text = `${s.queue.length} of ${g.capacity(s)} waiting${stuck ? ` · ${stuck} with no route` : ''}`;
+      text = `${s.landmark ? `${LANDMARKS[s.landmark].name} · ` : ''}${s.queue.length} of ${g.capacity(s)} waiting${stuck ? ` · ${stuck} with no route` : ''}`;
     } else if (line) {
       const aboard = line.trains.reduce((n, t) => n + t.pax.length, 0);
       const seats = line.trains.reduce((n, t) => n + g.trainCap(t), 0);

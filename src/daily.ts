@@ -14,9 +14,12 @@ export interface DailyState {
 /** Everyone changes over together, at midnight UTC. */
 export const dayNumber = (now = Date.now()) => Math.max(1, Math.floor((now - FIRST) / DAY) + 1);
 
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+/** A step that visits every city before repeating, without following the menu order. */
+const stride = (n: number, from: number): number => (gcd(from, n) === 1 ? from : stride(n, from + 1));
+
 export function dailyFor(day: number) {
-  // A step of 3 visits all ten cities before repeating, without following the menu order.
-  return { city: CITIES[(day * 3) % CITIES.length], seed: Math.imul(day, 0x9e3779b1) >>> 0 };
+  return { city: CITIES[(day * stride(CITIES.length, 3)) % CITIES.length], seed: Math.imul(day, 0x9e3779b1) >>> 0 };
 }
 
 /** Weekly Twists change every seventh daily. */
@@ -24,7 +27,7 @@ export const weekNumber = (day: number) => Math.floor((day - 1) / 7) + 1;
 
 export function twistFor(week: number) {
   return {
-    city: CITIES[(week * 7) % CITIES.length],
+    city: CITIES[(week * stride(CITIES.length, 7)) % CITIES.length],
     seed: Math.imul(week, 0x85ebca6b) >>> 0,
     mutator: MUTATOR_IDS[(week - 1) % MUTATOR_IDS.length],
   };

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { dailyFor, dayNumber, finishDay, liveStreak, twistFor, weekNumber } from '../src/daily';
 import { CITIES } from '../src/game/cities';
 import { type CustomMap, cleanName, decodeMap, emptyMap, encodeMap, playable, toCity, trimMap } from '../src/game/custom';
-import { PUZZLES } from '../src/game/puzzles';
-import { DAY_SECONDS, Game, RULES, WEEK_SECONDS } from '../src/game/sim';
+import { PUZZLE_SEED, PUZZLES } from '../src/game/puzzles';
+import { BLITZ_SECONDS, DAY_SECONDS, FOG_RADIUS, Game, RULES, TOUR_WEEKS, WEEK_SECONDS } from '../src/game/sim';
 import { type EventKind, MUTATOR_IDS } from '../src/game/twists';
 import { pack, unpack } from '../src/save';
 import { type Challenge, challengeQuery, mapQuery, paceAt, paceOf, parseChallenge } from '../src/share';
@@ -69,7 +69,8 @@ assert.equal(dayNumber(Date.UTC(2026, 11, 30)), 1);
 assert.equal(dayNumber(Date.UTC(2026, 11, 30, 23, 59, 59)), 1);
 assert.equal(dayNumber(Date.UTC(2026, 11, 31)), 2);
 assert.equal(dayNumber(0), 1);
-assert.equal(new Set(Array.from({ length: 10 }, (_, i) => dailyFor(i + 1).city.id)).size, 10);
+// Every city comes round before any repeats.
+assert.equal(new Set(Array.from({ length: CITIES.length }, (_, i) => dailyFor(i + 1).city.id)).size, CITIES.length);
 
 // Streaks grow daily, reset after a gap, and count only the first result.
 let s = finishDay({ day: 0, score: 0, streak: 0 }, 5, 100);
@@ -117,7 +118,7 @@ assert.equal(seen.size, 5);
 for (const mutator of [null, 'express', 'long'] as const) {
   const u = new Game(CITIES[0], 'endless', 5, false, false, mutator);
   play(u, 250, true);
-  const stock = () => [u.inv.locos + u.inv.express + u.lines.reduce((n, l) => n + l.trains.length, 0), u.inv.cars + u.lines.reduce((n, l) => n + l.trains.reduce((c, t) => c + t.cars - (mutator === 'long' ? 1 : 0), 0), 0)];
+  const stock = () => [u.inv.locos + u.inv.express + u.inv.bullets + u.inv.doubles + u.inv.maglevs + u.lines.reduce((n, l) => n + l.trains.length, 0), u.inv.cars + u.lines.reduce((n, l) => n + l.trains.reduce((c, t) => c + t.cars - (mutator === 'long' ? 1 : 0), 0), 0)];
   const [before, had] = [u.network(), stock()];
   u.deleteLine(u.lines[0]);
   u.removeStation(u.lines[0].stations[0]);
@@ -219,5 +220,86 @@ assert.ok(pace[0] <= pace[1] && pace[1] <= pace[2]);
 assert.equal(paceAt([10, 30], WEEK_SECONDS * 1.5), 20);
 assert.equal(paceAt([10, 30], WEEK_SECONDS * 9), 30);
 assert.ok(DAY_SECONDS * 7 === WEEK_SECONDS);
+
+// Train kinds: a bullet runs through plain stations, a double-decker seats twice as many,
+// and a maglev keeps its speed in the rain.
+{
+  const k = new Game(PUZZLES[0], 'puzzle', PUZZLE_SEED, false, true);
+  const [a, b, c] = k.stations;
+  const line = k.createLine(a, b)!;
+  k.extendLine(line, 'tail', c);
+  Object.assign(k.inv, { bullets: 1, doubles: 1, maglevs: 1 });
+  const bullet = k.addTrain(line, 'bullet', a.pos)!;
+  assert.ok(k.stopsAt(bullet, a) && k.stopsAt(bullet, c) && !k.stopsAt(bullet, b));
+  b.interchange = true;
+  assert.ok(k.stopsAt(bullet, b));
+  const dd = k.addTrain(line, 'double', a.pos)!;
+  assert.equal(k.trainCap(dd), 2 * k.trainCap(line.trains[0]));
+  const mag = k.addTrain(line, 'maglev', a.pos)!;
+  k.event = { kind: 'rain', phase: 'on', at: 0, until: 1e9, roll: 0, station: null, shape: null, slot: null };
+  const speed = (t: typeof mag) => (k as unknown as { speedOf(t: typeof mag, a: number): number }).speedOf(t, 0);
+  assert.equal(speed(mag), 1);
+  assert.equal(speed(line.trains[0]), 0.75);
+  const had = k.inv.bullets + k.inv.doubles + k.inv.maglevs;
+  for (const t of [bullet, dd, mag]) k.removeTrain(t);
+  assert.equal(k.inv.bullets + k.inv.doubles + k.inv.maglevs, had + 3);
+}
+
+// Blitz ends on the clock, not on a crowded station; Chaos keeps an event on the calendar.
+{
+  const bz = new Game(CITIES[0], 'blitz', 3);
+  play(bz, BLITZ_SECONDS + 5, true);
+  assert.ok(bz.over && (bz.overStation !== null || Math.abs(bz.t - BLITZ_SECONDS) < 0.1));
+  const ch = new Game(CITIES[0], 'chaos', 3);
+  let events = 0;
+  for (let i = 0; i < WEEK_SECONDS * 2 * 60 && !ch.over; i++) {
+    ch.step(1 / 60);
+    for (const e of ch.drainEvents()) {
+      if (e.type === 'week') ch.chooseUpgrade(e.options[0]);
+      if (e.type === 'city' && e.event.phase === 'on') events++;
+    }
+  }
+  assert.ok(events >= 3, `chaos had ${events} events in two weeks`);
+  assert.equal(new Game(CITIES[0], 'brutal', 3).inv.relief, 0);
+}
+
+// Fog hides new stations until the network comes near; a tour leg ends after its weeks;
+// landmarks turn up; Chongqing caps line length.
+{
+  const f = new Game(CITIES[0], 'fog', 11);
+  play(f, WEEK_SECONDS * 1.5, false);
+  const hidden = f.stations.filter((x) => x.hidden);
+  assert.ok(hidden.length > 0 && hidden.every((x) => !x.queue.length), 'fog hides quiet stations');
+  assert.equal(f.stationAt(hidden[0].pos, 5), null);
+  const near = f.stations.filter((x) => !x.hidden).sort((a, b) => (a.pos.x - hidden[0].pos.x) ** 2 + (a.pos.y - hidden[0].pos.y) ** 2 - ((b.pos.x - hidden[0].pos.x) ** 2 + (b.pos.y - hidden[0].pos.y) ** 2));
+  const a = near.find((x) => x.shape !== near[0].shape) ?? near[1];
+  f.createLine(near[0], a);
+  if (Math.hypot(near[0].pos.x - hidden[0].pos.x, near[0].pos.y - hidden[0].pos.y) < FOG_RADIUS) assert.ok(!hidden[0].hidden, 'building nearby reveals it');
+
+  const tour = new Game(CITIES[1], 'tour', 4);
+  let leg = false;
+  for (let i = 0; i < WEEK_SECONDS * (TOUR_WEEKS + 1) * 60 && !tour.over; i++) {
+    tour.step(1 / 60);
+    tour.overStation = null;
+    for (const s of tour.stations) s.crowd = 0;
+    for (const e of tour.drainEvents()) {
+      if (e.type === 'week') tour.chooseUpgrade(e.options[0]);
+      if (e.type === 'leg') leg = true;
+    }
+  }
+  assert.ok(leg && tour.week === TOUR_WEEKS, 'a tour leg ends after its weeks');
+
+  const lm = new Game(CITIES[2], 'endless', 21);
+  play(lm, WEEK_SECONDS * 8, true);
+  assert.ok(lm.stations.some((x) => x.landmark), 'landmarks turn up');
+  assert.equal(new Set(lm.stations.filter((x) => x.landmark).map((x) => x.landmark)).size, lm.stations.filter((x) => x.landmark).length);
+
+  const cq = new Game(CITIES.find((c) => c.id === 'chongqing')!, 'sandbox', 2);
+  for (let i = 0; i < 12; i++) cq.placeStation({ x: -500 + i * 90, y: -500 }, i % 2 ? 'circle' : 'square');
+  const row = cq.stations.slice(3);
+  const l = cq.createLine(row[0], row[1])!;
+  for (const x of row.slice(2)) cq.extendLine(l, 'tail', x);
+  assert.equal(l.stations.length, cq.stopLimit);
+}
 
 console.log('checks passed');

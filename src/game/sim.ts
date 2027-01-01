@@ -9,11 +9,37 @@ export const COMMON: Shape[] = ['circle', 'triangle', 'square'];
 export const RARE: Shape[] = ['pentagon', 'star', 'cross', 'diamond', 'gem', 'wedge'];
 export const isRare = (s: Shape) => RARE.includes(s);
 
-export type Mode = 'normal' | 'endless' | 'extreme' | 'sandbox' | 'puzzle';
-export type Upgrade = 'line' | 'carriage' | 'interchange' | 'tunnel' | 'express' | 'bus' | 'depot' | 'platform' | 'quick';
+export type Mode = 'normal' | 'endless' | 'extreme' | 'sandbox' | 'puzzle' | 'blitz' | 'brutal' | 'chaos' | 'fog' | 'tour';
+/** Modes with a final score worth comparing, and so worth a challenge link. */
+export const SCORED: Mode[] = ['normal', 'extreme', 'blitz', 'brutal', 'chaos', 'fog'];
+/** Weeks to survive in each city of a World Tour, and how many cities it visits. */
+export const TOUR_WEEKS = 3;
+export const TOUR_LEGS = 3;
+/** How far from the network Fog mode lets you see. */
+export const FOG_RADIUS = 300;
+/** Chance that a new station (from week 3) is a landmark, while some kind is still missing. */
+export const LANDMARK_CHANCE = 0.12;
+export type Landmark = 'airport' | 'university' | 'hospital';
+export const LANDMARKS: Record<Landmark, { name: string; desc: string }> = {
+  airport: { name: 'Airport', desc: 'Holds 4 more, but a planeload arrives every morning.' },
+  university: { name: 'University', desc: 'Packed in the mornings, quiet at night.' },
+  hospital: { name: 'Hospital', desc: 'Overcrowds a little faster, but everyone delivered there counts double.' },
+};
+export type Upgrade = 'line' | 'carriage' | 'interchange' | 'tunnel' | 'express' | 'bus' | 'depot' | 'platform' | 'quick' | 'bullet' | 'double' | 'maglev';
+export type TrainKind = 'loco' | 'express' | 'bullet' | 'double' | 'maglev';
+/** What each kind of train is like, next to a plain locomotive. */
+export const TRAINS: Record<TrainKind, { stock: keyof Inventory; speed: number; seats: number; board: number }> = {
+  loco: { stock: 'locos', speed: 72, seats: 6, board: 1 },
+  express: { stock: 'express', speed: 115, seats: 6, board: 1 },
+  // Only stops at interchanges and the ends of its line.
+  bullet: { stock: 'bullets', speed: 150, seats: 5, board: 1 },
+  double: { stock: 'doubles', speed: 64, seats: 12, board: 1.6 },
+  // Ignores weather and terrain.
+  maglev: { stock: 'maglevs', speed: 92, seats: 6, board: 1 },
+};
 
 /** Version of the rules behind shared maps. Bump when a change makes the same seed play differently. */
-export const RULES = 1;
+export const RULES = 2;
 
 // ---- Tunables -------------------------------------------------------------
 export const DAY_SECONDS = 13;
@@ -21,9 +47,6 @@ export const WEEK_SECONDS = DAY_SECONDS * 7;
 const OVERCROWD_SECONDS = 42;
 const STATION_CAP = 6;
 const INTERCHANGE_CAP = 14;
-const CAR_CAP = 6;
-const TRAIN_SPEED = 72;
-const EXPRESS_SPEED = 115;
 const ACCEL = 70;
 const DECEL = 90;
 const BOARD_TICK = 0.2;
@@ -32,6 +55,8 @@ const MIN_DWELL = 0.35;
 const BUS_SECONDS = 7;
 const BUS_SEATS = 6;
 const GROUP = 4;
+/** Length of a Blitz run. */
+export const BLITZ_SECONDS = 6 * 60;
 export const VIP_SECONDS = 45;
 export const VIP_SCORE = 5;
 export const LINE_GAP = 11;
@@ -56,6 +81,9 @@ export interface Station {
   interchange: boolean;
   spawnIn: number;
   born: number;
+  landmark?: Landmark;
+  /** Fog mode: not found yet. */
+  hidden?: boolean;
 }
 
 export interface Segment {
@@ -103,7 +131,7 @@ export interface Train {
   actionT: number;
   v: number;
   cars: number;
-  express: boolean;
+  kind: TrainKind;
   pax: Passenger[];
   pos: V;
   angle: number;
@@ -135,6 +163,9 @@ export interface Inventory {
   buses: number;
   /** Relief buses: clear a whole platform. One a week. */
   relief: number;
+  bullets: number;
+  doubles: number;
+  maglevs: number;
 }
 
 export type GameEvent =
@@ -145,6 +176,7 @@ export type GameEvent =
   | { type: 'wall' }
   | { type: 'solved' }
   | { type: 'timeout' }
+  | { type: 'leg' }
   | { type: 'station'; station: Station }
   | { type: 'warn'; msg: string }
   | { type: 'connect'; line: Line };
@@ -161,6 +193,8 @@ export interface RunTag {
   pace?: number[];
   /** Week number of a Weekly Twist. */
   weekly?: number;
+  /** A World Tour: which city this is, points from earlier ones, and the perks picked on the way. */
+  tour?: { leg: number; banked: number; cities: string[]; picks: Upgrade[] };
 }
 
 interface Route {
@@ -224,7 +258,7 @@ export class Game {
     this.water = new Water(city);
     if (fair) this.portrait = false;
     this.streams = { map: seed >>> 0, pax: (seed ^ 0x9e3779b9) >>> 0, upgrade: (seed ^ 0x51ed270b) >>> 0, event: (seed ^ 0x2545f491) >>> 0 };
-    this.director = new Director(mode === 'extreme', fair);
+    this.director = new Director(mode === 'extreme' || mode === 'brutal', fair);
     this.inv = {
       linesUnlocked: city.lines,
       locos: city.locos,
@@ -233,9 +267,14 @@ export class Game {
       interchanges: 0,
       tunnels: city.tunnels,
       buses: 0,
-      relief: city.puzzle ? 0 : 1,
+      relief: city.puzzle || mode === 'brutal' ? 0 : 1,
+      bullets: 0,
+      doubles: 0,
+      maglevs: 0,
     };
     if (city.rule === 'express') this.inv.express = 1;
+    if (city.rule === 'danfo') this.inv.buses = 2;
+    if (city.rule === 'skyrail') this.inv.tunnels += 3;
     if (mutator === 'twolines') {
       this.inv.linesUnlocked = 2;
       this.inv.locos += 2;
@@ -244,12 +283,21 @@ export class Game {
     if (city.puzzle) {
       this.inv.express = city.puzzle.express;
       this.inv.cars = city.puzzle.cars;
+      this.inv.bullets = city.puzzle.bullets ?? 0;
+      this.inv.doubles = city.puzzle.doubles ?? 0;
+      this.inv.maglevs = city.puzzle.maglevs ?? 0;
     }
-    if (mode === 'sandbox') this.inv = { linesUnlocked: city.maxLines, locos: 40, express: 20, cars: 60, interchanges: 30, tunnels: 99, buses: 10, relief: 99 };
+    if (mode === 'sandbox') this.inv = { linesUnlocked: city.maxLines, locos: 40, express: 20, cars: 60, interchanges: 30, tunnels: 99, buses: 10, relief: 99, bullets: 10, doubles: 10, maglevs: 10 };
     this.updateBounds();
     if (city.puzzle) for (const [x, y, shape] of city.puzzle.stations) this.placeStation({ x, y }, shape, true);
     else for (const s of COMMON) this.spawnStation(s, true);
     this.recompute();
+    if (mode === 'chaos') this.planEvent(DAY_SECONDS * 2, 2);
+  }
+
+  /** Seconds the run lasts, when it's against the clock. */
+  get timeLimit(): number | null {
+    return this.city.puzzle?.limit ?? (this.mode === 'blitz' ? BLITZ_SECONDS : null);
   }
 
   private rand(stream: keyof Game['streams']) {
@@ -287,6 +335,10 @@ export class Game {
   get monsoon() {
     return this.city.rule === 'monsoon' && this.week % 2 === 1 && this.day >= 2 && this.day <= 4;
   }
+  /** Venice: the afternoon tide. */
+  get tide() {
+    return this.city.rule === 'tides' && this.dayProgress > 0.55 && this.dayProgress < 0.8;
+  }
   get midday() {
     return this.dayProgress > 0.35 && this.dayProgress < 0.65;
   }
@@ -298,6 +350,9 @@ export class Game {
     const x = this.wallX;
     return x !== null && a.x < x !== b.x < x;
   }
+  get weeklyLocos() {
+    return this.mutator === 'rush' || this.city.rule === 'boom' ? 2 : 1;
+  }
   get maxLines() {
     return this.mutator === 'twolines' ? 2 : this.city.maxLines;
   }
@@ -306,11 +361,18 @@ export class Game {
     return this.distTo(p.dest, s) < Infinity;
   }
   capacity(s: Station) {
-    const extra = this.perks.platform * 2 + (this.city.rule === 'cafes' ? 2 : this.city.rule === 'vertical' ? 3 : 0);
+    const extra = this.perks.platform * 2 + (this.city.rule === 'cafes' ? 2 : this.city.rule === 'vertical' ? 3 : 0) + (s.landmark === 'airport' ? 4 : 0);
     return (s.interchange ? INTERCHANGE_CAP : STATION_CAP) + extra;
   }
   trainCap(t: Train) {
-    return CAR_CAP * (1 + t.cars);
+    return TRAINS[t.kind].seats * (1 + t.cars);
+  }
+  /** Bullet trains run straight through ordinary stations. */
+  stopsAt(t: Train, s: Station) {
+    if (this.isClosed(s)) return false;
+    if (t.kind !== 'bullet' || s.interchange) return true;
+    const st = t.line.stations;
+    return !t.line.loop && (s === st[0] || s === st[st.length - 1]);
   }
   freeSlot(): number {
     const used = new Set(this.lines.map((l) => l.slot));
@@ -318,10 +380,25 @@ export class Game {
     return -1;
   }
 
+  /** Chongqing: no line may have more stops than this. */
+  get stopLimit() {
+    return this.city.rule === 'skyrail' ? 8 : Infinity;
+  }
+  private full(line: Line) {
+    if (line.stations.length < this.stopLimit) return false;
+    this.events.push({ type: 'warn', msg: `Lines here can have at most ${this.stopLimit} stops.` });
+    return true;
+  }
+  /** Singapore: the afternoon shower. */
+  get shower() {
+    return this.city.rule === 'showers' && this.dayProgress > 0.6 && this.dayProgress < 0.75;
+  }
+
   stationAt(p: V, r: number): Station | null {
     let best: Station | null = null;
     let bd = r * r;
     for (const s of this.stations) {
+      if (s.hidden) continue;
       const d = dist2(p, s.pos);
       if (d < bd) {
         bd = d;
@@ -426,7 +503,7 @@ export class Game {
 
   createLine(a: Station, b: Station): Line | null {
     const slot = this.freeSlot();
-    if (slot < 0 || a === b) return null;
+    if (slot < 0 || a === b || a.hidden || b.hidden) return null;
     if (this.crossCount(a, b) > this.tunnelsFree) {
       this.warnTunnels();
       return null;
@@ -434,15 +511,15 @@ export class Game {
     const line = this.blankLine(this.nextId++, slot, [a, b]);
     this.lines.push(line);
     this.recompute();
-    if (this.inv.locos > 0) this.addTrain(line, false, a.pos);
-    else if (this.inv.express > 0) this.addTrain(line, true, a.pos);
+    const kind = (['loco', 'express', 'maglev', 'double', 'bullet'] as const).find((k) => this.inv[TRAINS[k].stock] > 0);
+    if (kind) this.addTrain(line, kind, a.pos);
     else this.events.push({ type: 'warn', msg: 'No locomotives left. This line has no train yet.' });
     this.events.push({ type: 'connect', line });
     return line;
   }
 
   extendLine(line: Line, end: 'head' | 'tail', s: Station): boolean {
-    if (line.loop || line.stations.includes(s)) return false;
+    if (line.loop || line.stations.includes(s) || s.hidden || this.full(line)) return false;
     const endSt = end === 'tail' ? line.stations[line.stations.length - 1] : line.stations[0];
     if (this.crossCount(endSt, s) > this.tunnelsFree) {
       this.warnTunnels();
@@ -478,8 +555,8 @@ export class Game {
   }
 
   insertStation(line: Line, seg: number, s: Station): boolean {
-    if (line.stations.includes(s)) return false;
-    if (this.locked) return false;
+    if (line.stations.includes(s) || s.hidden) return false;
+    if (this.locked || this.full(line)) return false;
     const n = line.stations.length;
     const a = line.stations[seg];
     const b = line.stations[(seg + 1) % n];
@@ -515,11 +592,12 @@ export class Game {
     if (recompute) this.recompute();
   }
 
-  addTrain(line: Line, express: boolean, near: V): Train | null {
+  addTrain(line: Line, kind: TrainKind, near: V): Train | null {
     if (line.stations.length < 2) return null;
-    if (express ? this.inv.express <= 0 : this.inv.locos <= 0) return null;
-    if (express) this.inv.express--;
-    else this.inv.locos--;
+    const stock = TRAINS[kind].stock;
+    if (this.inv[stock] <= 0) return null;
+    this.inv[stock]--;
+    if (kind === 'loco' && this.mutator === 'express') kind = 'express';
     const d = this.project(line, near);
     const t: Train = {
       id: this.nextId++,
@@ -534,7 +612,7 @@ export class Game {
       actionT: 0,
       v: 0,
       cars: this.mutator === 'long' ? 1 : 0,
-      express: express || this.mutator === 'express',
+      kind,
       pax: [],
       pos: this.pointAt(line, d).pos,
       angle: 0,
@@ -550,8 +628,8 @@ export class Game {
     this.dropPassengers(t);
     line.trains = line.trains.filter((x) => x !== t);
     // Under these twists the express engine or first carriage is part of every train, not stock to hand back.
-    if (t.express && this.mutator !== 'express') this.inv.express++;
-    else this.inv.locos++;
+    if (t.kind === 'express' && this.mutator === 'express') this.inv.locos++;
+    else this.inv[TRAINS[t.kind].stock]++;
     this.inv.cars += t.cars - (this.mutator === 'long' ? 1 : 0);
   }
 
@@ -630,7 +708,7 @@ export class Game {
     });
     this.recompute();
     for (const [line, trains] of missing)
-      for (let i = 0; i < trains; i++) if (!this.addTrain(line, false, line.stations[i % line.stations.length].pos)) this.addTrain(line, true, line.stations[0].pos);
+      for (let i = 0; i < trains; i++) if (!this.addTrain(line, 'loco', line.stations[i % line.stations.length].pos)) this.addTrain(line, 'express', line.stations[0].pos);
   }
 
   private blankLine(id: number, slot: number, stations: Station[], loop = false): Line {
@@ -665,13 +743,18 @@ export class Game {
         this.inv.interchanges++;
         break;
       case 'tunnel':
-        this.inv.tunnels += 2;
+        this.inv.tunnels += this.city.rule === 'canals' ? 3 : 2;
         break;
       case 'express':
         this.inv.express++;
         break;
       case 'bus':
         this.inv.buses++;
+        break;
+      case 'bullet':
+      case 'double':
+      case 'maglev':
+        this.inv[TRAINS[u].stock]++;
         break;
       default:
         this.perks[u]++;
@@ -773,6 +856,7 @@ export class Game {
       }
     }
     this.tunnelsUsed = used;
+    this.reveal();
     for (const l of this.lines) for (const t of l.trains) this.remapTrain(t);
     this.recomputeDistances();
     // Edits made in the same instant are one step.
@@ -929,7 +1013,7 @@ export class Game {
 
   /** Stations the train will visit next (in order), from its current stop. */
   private ahead(t: Train): Station[] {
-    return this.stopsAhead(t).filter((s) => !this.isClosed(s));
+    return this.stopsAhead(t).filter((s) => this.stopsAt(t, s));
   }
 
   private stopsAhead(t: Train): Station[] {
@@ -963,8 +1047,10 @@ export class Game {
     this.t += dt;
 
     const puzzle = this.city.puzzle;
-    if (puzzle && this.t >= puzzle.limit) {
+    const limit = this.timeLimit;
+    if (limit !== null && this.t >= limit) {
       this.over = true;
+      if (!puzzle) this.director.closeWeek(this, this.week);
       this.events.push({ type: 'timeout' });
       return;
     }
@@ -981,10 +1067,19 @@ export class Game {
         this.recompute();
         this.events.push({ type: 'wall' });
       }
-      this.inv.locos += this.mutator === 'rush' ? 2 : 1;
-      this.inv.relief = Math.max(1, this.inv.relief);
-      this.planEvent();
+      this.inv.locos += this.weeklyLocos;
+      if (this.mode !== 'brutal') this.inv.relief = Math.max(1, this.inv.relief);
+      if (this.city.rule === 'danfo') this.inv.buses++;
+      if (this.mode === 'tour' && wk >= TOUR_WEEKS) {
+        this.over = true;
+        this.events.push({ type: 'leg' });
+        return;
+      }
+      if (this.mode !== 'chaos' || !this.event) this.planEvent();
       const pool: Upgrade[] = ['carriage', 'interchange', 'express', 'bus'];
+      // New kinds of train turn up once the network has grown a little.
+      if (wk >= 2) pool.push('double', 'maglev');
+      if (wk >= 3) pool.push('bullet');
       if (this.city.rule !== 'ferries') pool.push('tunnel');
       if (this.perks.depot < 3) pool.push('depot');
       if (this.perks.platform < 2) pool.push('platform');
@@ -1000,20 +1095,25 @@ export class Game {
 
     this.stepEvent();
     this.stepBuses(dt);
+    // A planeload lands at each airport every morning.
+    const today = Math.floor(this.t / DAY_SECONDS);
+    if (today > Math.floor((this.t - dt) / DAY_SECONDS))
+      for (const s of this.stations) if (s.landmark === 'airport' && !s.hidden) for (let i = 0; i < 3; i++) this.arrive(s, this.anyOther(s));
 
     if (!puzzle) this.stationTimer -= dt;
     if (this.stationTimer <= 0) {
       this.spawnStation();
       const base = baseCurve(this.t / WEEK_SECONDS).interval * (this.stations.length > 40 ? 1.6 : 1);
-      this.stationTimer = (base * (0.8 + this.rand('map') * 0.4)) / (this.city.stationPace * this.director.stationMul);
+      this.stationTimer = (base * (0.8 + this.rand('map') * 0.4)) / (this.city.stationPace * this.director.stationMul * (this.mode === 'blitz' ? 1.5 : 1));
     }
 
     this.director.update(this, dt);
     const rate = puzzle ? puzzle.rate : Math.min(0.28, baseCurve(this.t / WEEK_SECONDS).pax * this.city.paxRate * this.director.paxMul) * this.busyness();
-    const shapesPresent = [...new Set(this.stations.map((s) => s.shape))];
+    const shapesPresent = [...new Set(this.stations.filter((s) => !s.hidden).map((s) => s.shape))];
     for (const s of this.stations) {
-      if (this.isClosed(s)) continue;
-      s.spawnIn -= dt * (this.active('stadium') && this.event!.station === s.id ? 4 : 1);
+      if (this.isClosed(s) || s.hidden) continue;
+      const campus = s.landmark !== 'university' ? 1 : this.dayProgress < 0.4 ? 1.8 : this.dayProgress > 0.7 ? 0.4 : 1;
+      s.spawnIn -= dt * campus * (this.active('stadium') && this.event!.station === s.id ? 4 : 1);
       if (s.spawnIn <= 0) {
         s.spawnIn = (0.4 + this.rand('pax') * 1.2) / rate;
         const options = shapesPresent.filter((x) => x !== s.shape);
@@ -1032,7 +1132,7 @@ export class Game {
         }
       }
       const cap = this.capacity(s);
-      const strain = this.city.rule !== 'heat' ? 1 : this.midday ? 1.5 : this.dayProgress > 0.75 ? 0.7 : 1;
+      const strain = (this.city.rule !== 'heat' ? 1 : this.midday ? 1.5 : this.dayProgress > 0.75 ? 0.7 : 1) * (this.mode === 'brutal' ? 2 : 1) * (s.landmark === 'hospital' ? 1.25 : 1);
       if (this.mode === 'sandbox') s.crowd = 0;
       else if (s.queue.length > cap) s.crowd += (dt * strain) / OVERCROWD_SECONDS;
       else s.crowd = Math.max(0, s.crowd - (dt / OVERCROWD_SECONDS) * 1.6);
@@ -1057,6 +1157,7 @@ export class Game {
   /** How much busier than usual the city is right now. */
   private busyness() {
     let k = this.mutator === 'rush' ? 1.33 : this.mutator === 'express' ? 1.2 : 1;
+    if (this.mode === 'blitz') k *= 1.5;
     const weekend = this.day >= 5;
     if (this.city.rule === 'nights' && weekend) k *= 1.3;
     if (this.city.rule === 'crush' && !weekend && this.midday) k *= 1.6;
@@ -1067,10 +1168,17 @@ export class Game {
   /** Commuters: out from the suburbs (circles) to offices (squares) in the morning, and home at night. */
   private pull(from: Shape, to: Shape) {
     let k = 1;
-    if (from === 'circle' && to === 'square' && this.dayProgress < 0.3) k = 2.5;
-    if (from !== 'circle' && to === 'circle' && this.dayProgress > 0.6) k = 2.5;
+    const rush = this.city.rule === 'commute' ? 5 : 2.5;
+    if (from === 'circle' && to === 'square' && this.dayProgress < 0.3) k = rush;
+    if (from !== 'circle' && to === 'circle' && this.dayProgress > 0.6) k = rush;
     if (this.active('festival') && this.event!.shape === to) k *= 5;
     return k;
+  }
+
+  /** A destination for someone at `s`: any other shape on the map, common ones more often. */
+  private anyOther(s: Station): Shape {
+    const options = [...new Set(this.stations.filter((x) => !x.hidden && x.shape !== s.shape).map((x) => x.shape))];
+    return options[Math.floor(this.rand('pax') * options.length)] ?? s.shape;
   }
 
   private arrive(s: Station, dest: Shape) {
@@ -1087,17 +1195,19 @@ export class Game {
     }
   }
 
-  private planEvent() {
+  /** Plan the next event, on one of `spread` days starting at `from`. */
+  private planEvent(from = this.week * WEEK_SECONDS + DAY_SECONDS * 2, spread = 3) {
     const [a, b, roll] = [this.rand('event'), this.rand('event'), this.rand('event')];
     if (!this.lively) return;
     const storms = this.mutator === 'storms';
     const kinds: EventKind[] = ['stadium', 'rain', 'festival', 'closure', 'powercut'];
-    const at = this.week * WEEK_SECONDS + DAY_SECONDS * (2 + Math.floor(b * 3));
+    const at = from + DAY_SECONDS * Math.floor(b * spread);
+    const carnival = this.city.rule === 'carnival' && this.week % 2 === 1;
     this.event = {
-      kind: storms ? 'rain' : kinds[Math.floor(a * kinds.length)],
+      kind: storms ? 'rain' : carnival ? 'festival' : kinds[Math.floor(a * kinds.length)],
       phase: 'planned',
       at,
-      until: at + DAY_SECONDS * (storms ? 3 : 1.5),
+      until: at + DAY_SECONDS * (storms || carnival ? 3 : 1.5),
       roll,
       station: null,
       shape: null,
@@ -1127,6 +1237,8 @@ export class Game {
     } else if (e.phase === 'on' && this.t >= e.until) {
       this.event = null;
       this.recomputeDistances();
+      // Chaos: the next one is never more than a couple of days away.
+      if (this.mode === 'chaos') this.planEvent(this.t + DAY_SECONDS * 1.5, 2);
     }
   }
 
@@ -1155,13 +1267,15 @@ export class Game {
     const rule = this.city.rule;
     let k = 1 + 0.12 * this.perks.depot;
     if (this.active('powercut') && this.event!.slot === t.line.slot) return 0;
-    if (this.active('rain')) k *= 0.75;
+    if (t.kind === 'maglev') return k;
+    if (this.active('rain') || this.shower) k *= 0.75;
     if (this.mutator === 'long') k *= 0.88;
     if (rule === 'nights' && this.day >= 5) k *= 1.25;
     if (rule === 'crush') k *= 1.12;
-    if (rule === 'express' && t.express) k *= 1.15;
+    if (rule === 'express' && t.kind === 'express') k *= 1.15;
     if (rule === 'hills') k *= 1 + 0.28 * Math.sin(angle) * t.dir;
-    if ((rule === 'ferries' || this.monsoon) && this.water.inWater(t.pos)) k *= rule === 'ferries' ? 0.5 : 0.4;
+    if ((rule === 'ferries' || rule === 'canals' || this.monsoon || this.tide) && this.water.inWater(t.pos))
+      k *= rule === 'ferries' ? 0.5 : rule === 'canals' ? 0.8 : this.tide ? 0.3 : 0.4;
     return k;
   }
 
@@ -1170,7 +1284,7 @@ export class Game {
     if (t.state === 'move') {
       const targetD = line.nodeD[t.target];
       const remaining = (targetD - t.d) * t.dir;
-      const vmax = (t.express ? EXPRESS_SPEED : TRAIN_SPEED) * this.speedOf(t, this.pointAt(line, t.d).angle);
+      const vmax = TRAINS[t.kind].speed * this.speedOf(t, this.pointAt(line, t.d).angle);
       if ((t.v * t.v) / (2 * DECEL) >= remaining) t.v = Math.max(10, t.v - DECEL * dt);
       else t.v = Math.min(vmax, t.v + ACCEL * dt);
       const step = Math.min(t.v * dt, Math.max(0, remaining));
@@ -1183,7 +1297,7 @@ export class Game {
         t.dwell = MIN_DWELL;
         t.actionT = 0.12;
         t.v = 0;
-        if (this.isClosed(t.atStation)) {
+        if (!this.stopsAt(t, t.atStation)) {
           t.atStation = null;
           t.dwell = t.actionT = 0;
         } else if (this.perks.quick && !this.trainAction(t)) t.dwell = t.actionT = 0;
@@ -1193,7 +1307,7 @@ export class Game {
       t.actionT -= dt;
       if (t.actionT <= 0) {
         if (this.trainAction(t)) {
-          t.actionT = (t.atStation?.interchange ? INTERCHANGE_TICK : BOARD_TICK) * (this.city.rule === 'cafes' ? 1.4 : 1);
+          t.actionT = (t.atStation?.interchange ? INTERCHANGE_TICK : BOARD_TICK) * (this.city.rule === 'cafes' ? 1.4 : 1) * TRAINS[t.kind].board;
           t.dwell = Math.max(t.dwell, 0.12);
         } else if (t.dwell <= 0 && !(t.held && t.atStation)) {
           this.depart(t);
@@ -1276,7 +1390,7 @@ export class Game {
   }
 
   private deliver(slot: number, station: Station, p: Passenger) {
-    const points = p.kind === 'vip' && this.t <= p.due! ? VIP_SCORE : 1;
+    const points = (p.kind === 'vip' && this.t <= p.due! ? VIP_SCORE : 1) * (station.landmark === 'hospital' ? 2 : 1);
     if (points > 1) this.vips++;
     this.score += points;
     this.director.onDeliver();
@@ -1343,6 +1457,18 @@ export class Game {
     return found && this.placeStation(found, shape ?? this.pickShape(), initial);
   }
 
+  /** Fog mode: uncover anything close enough to the network. */
+  private reveal() {
+    if (this.mode !== 'fog') return;
+    const on = this.lines.flatMap((l) => l.stations);
+    for (const s of this.stations)
+      if (s.hidden && on.some((x) => dist2(x.pos, s.pos) < FOG_RADIUS * FOG_RADIUS)) {
+        s.hidden = false;
+        s.born = this.t;
+        this.events.push({ type: 'station', station: s });
+      }
+  }
+
   placeStation(pos: V, shape: Shape, initial = false): Station {
     const s: Station = {
       id: this.nextStationId++,
@@ -1354,10 +1480,17 @@ export class Game {
       spawnIn: initial ? 3 + this.rand('map') * 4 : 2.5 + this.rand('map') * 3,
       born: this.t,
     };
+    // Always draw, so landmarks never shift the map for anyone else on the same seed.
+    const roll = initial ? 1 : this.rand('map');
+    const taken = new Set(this.stations.map((x) => x.landmark));
+    const free = (Object.keys(LANDMARKS) as Landmark[]).filter((k) => !taken.has(k));
+    if (this.lively && this.week >= 2 && free.length && roll < LANDMARK_CHANCE) s.landmark = free[Math.floor((roll / LANDMARK_CHANCE) * free.length)];
+    if (this.mode === 'fog' && !initial) s.hidden = true;
     this.stations.push(s);
     this.updateBounds();
+    this.reveal();
     this.recomputeDistances();
-    if (!initial) this.events.push({ type: 'station', station: s });
+    if (!initial && !s.hidden && this.mode !== 'fog') this.events.push({ type: 'station', station: s });
     return s;
   }
 
