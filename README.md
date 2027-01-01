@@ -2,16 +2,19 @@
 
 **[Play it free in your browser](https://linework.thesidharth.com)**. No sign-up, no ads, no download.
 
-A minimalist transit-building puzzle. Draw metro lines between stations, keep passengers moving, and grow a network across ten cities with real-world waterways.
+A minimalist transit-building puzzle. Draw metro lines between stations, keep passengers moving, and grow a network across eighteen cities with real-world waterways.
 
 ![A Linework network spreading across a city](docs/play.gif)
 
 - **Daily Line:** one map a day, the same for everyone, with one scored attempt and a streak to keep.
 - **Challenge a friend:** send a link, and they get the same stations and passengers you did.
 - **Map posters:** save your finished network as a transit map, station names included.
-- **Ten cities, ten rules:** Mumbai floods, Istanbul has ferries, Berlin starts behind a wall.
+- **Eighteen cities, eighteen rules:** Mumbai floods, Istanbul has ferries, Berlin starts behind a wall, Venice has tides, Dubai never stops growing and Chongqing's monorails can't run too long.
+- **Landmarks:** airports that fill up every morning, universities packed before class, and hospitals worth double.
+- **Modes:** Normal, Endless, Extreme, Blitz (six minutes on the clock), Brutal (stations overflow twice as fast), Chaos (a city event every couple of days), Fog (find stations as you build) and World Tour (three cities in a row, with a perk between each).
+- **Trains:** locomotives, expresses, bullet trains that only stop at interchanges, double-deckers and maglevs that ignore the weather.
 - **A city that pushes back:** stadium matches, heavy rain, closed stations, VIPs in a hurry and tour groups of four.
-- **Twelve puzzles:** small maps with one goal and a gold time to beat.
+- **Twenty puzzles:** small maps with one goal and a gold time to beat, from easy to hard.
 - **Weekly twist:** a new rule for everyone, every week.
 - **Map maker:** draw your own rivers, or load a real place from OpenStreetMap, then share it as a link.
 - **Timelapse:** watch your network grow and save it as a video.
@@ -35,6 +38,7 @@ npm run dev     # http://localhost:5173
 npm run build   # type-check + production bundle in dist/
 npm run sim     # self-checks, then a bot plays every city
 npm run puzzles # solve every puzzle again, after changing one
+npm run dda     # check the difficulty engine helps weak players and pushes strong ones
 ```
 
 Works with mouse and touch. On phones, held upright, the city grows tall instead of wide; pinch to zoom and hold a station to remove a stop.
